@@ -1,0 +1,28 @@
+[package]
+name = "witness-host"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "Witness host side: RPC recorder that builds proof bundles, header oracle, devnet demo"
+
+[dependencies]
+witness-core = { path = "../witness-core" }
+witness-proto = { path = "../witness-proto" }
+revm = { version = "43", default-features = false, features = ["std", "optional_eip3607", "optional_no_base_fee", "optional_balance_check"] }
+alloy-primitives = { version = "1", features = ["serde", "k256"] }
+alloy-consensus = { version = "2.8", features = ["k256", "serde"] }
+alloy-rlp = "0.3"
+alloy-trie = "0.9"
+alloy-eips = { version = "2.8", features = ["k256"] }
+alloy-rpc-types-eth = { version = "2.8", features = ["serde"] }
+alloy-signer = "2.8"
+alloy-signer-local = "2.8"
+alloy-sol-types = "1.7"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ureq = { version = "2", features = ["json"] }
+anyhow = "1"
+
+[[bin]]
+name = "witness-demo"
+path = "src/bin/witness-demo.rs"
