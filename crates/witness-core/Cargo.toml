@@ -1,0 +1,46 @@
+[package]
+name = "witness-core"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "Witness device logic: header auth, MPT proofs, fail-closed revm simulation, effects, policy, outcome lock"
+
+[features]
+default = ["std"]
+# Without `std` the whole verify pipeline (header, proofs, revm, effects, policy, bounds,
+# wrap) builds for bare-metal rv32 with `alloc` only. `std` adds the signer (key,
+# file-backed tip record) used by the host tools and the Xous processes.
+std = [
+    "revm/std",
+    "alloy-primitives/std",
+    "alloy-consensus/std",
+    "alloy-eips/std",
+    "alloy-rlp/std",
+    "alloy-trie/std",
+    "alloy-sol-types/std",
+    "serde/std",
+    "dep:alloy-signer",
+    "dep:alloy-signer-local",
+]
+
+[dependencies]
+revm = { version = "43", default-features = false, features = [
+    "optional_eip3607",
+    "optional_no_base_fee",
+    "optional_balance_check",
+] }
+alloy-primitives = { version = "1", default-features = false, features = ["serde", "k256"] }
+alloy-consensus = { version = "2.8", default-features = false, features = ["k256", "serde"] }
+alloy-eips = { version = "2.8", default-features = false, features = ["k256", "serde"] }
+alloy-rlp = { version = "0.3", default-features = false }
+alloy-trie = { version = "0.9", default-features = false }
+alloy-sol-types = { version = "1.7", default-features = false }
+alloy-signer = { version = "2.8", optional = true }
+alloy-signer-local = { version = "2.8", optional = true }
+serde = { version = "1", default-features = false, features = ["derive", "alloc"] }
+# L1 header anchor: sync-committee BLS (pure Rust, so it also runs on bare-metal rv32)
+bls12_381 = { version = "0.8", default-features = false, features = ["groups", "pairings", "alloc", "experimental"] }
+sha2 = { version = "0.9", default-features = false }
+
+[dev-dependencies]
+serde_json = "1"
