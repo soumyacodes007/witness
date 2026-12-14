@@ -1,0 +1,109 @@
+== starting the devnet (enclave witness-l1-minimal, minimal preset); log in /home/soumy/.witness-work/l1/kurtosis-minimal.log ==
+  EL http://127.0.0.1:44631   CL http://127.0.0.1:44635
+== provisioning: pin a checkpoint, verify the light-client bootstrap ==
+  waiting for a finalized checkpoint after genesis, in period >= 1 (finalized slot 0)...
+  waiting for a finalized checkpoint after genesis, in period >= 1 (finalized slot 0)...
+  waiting for a finalized checkpoint after genesis, in period >= 1 (finalized slot 24)...
+  waiting for a finalized checkpoint after genesis, in period >= 1 (finalized slot 40)...
+  checkpoint 0xa8f20accc3e389a6f78f01d57ab4facec5dbed64a317b1496b028700c4c0afa2 (slot 64) pinned by the user
+  genesis_validators_root 0xe2e65e480e5d342757fc0060b9141d86db9693b5ce5dd82943d6e039a4e35882
+  sync committee period 1: 32 keys decompressed + subgroup-checked in 7 ms
+  PASS  bootstrap accepted: 32-key sync committee proven in the checkpoint state
+  PASS  bootstrap with one swapped committee key REFUSED (not in the checkpoint state)
+
+== setup: deploy the lock contracts from the faucet ==
+  WitnessAssert 0x9e9B6aaEa3834A41F30C6F3d1852067fEE7cE783
+  WitnessAccount 0x47b8301A31244f551eB7D4F883ea96db3Cd7aA71
+  device 0x5Fc13FB21b32A69DA5dd25E861b52db64697eb23 funded with 10 ETH in block 83
+
+== waiting for that block to be FINALIZED (the device only accepts finalized L1 heads) ==
+  finalized execution block 87 after 63 s
+
+== device: delegate to WitnessAccount, on an L1-verified bundle ==
+  PASS  L1 bundle verified (sync committee + finality + execution branches + MPT) in 4 ms on the host
+  host: saved fixture fixtures/l1-minimal-delegation.json
+  ┌────────────────────────────────────────────────────────────────────────────────────────────┐
+  │ DEVICE: DELEGATE your account to 0x47b8…aA71 (chain 3151908)                               │
+  │ block 87 (verified, L1: finalized, signed by 32/32 of the sync committee)                  │
+  │ WHAT HAPPENS (simulated on proven state):                                                  │
+  │   your account will run the code of 0x47b8…aA71                                            │
+  └────────────────────────────────────────────────────────────────────────────────────────────┘
+  [button] approve? -> Approve
+  PASS  delegation signed by the device, mined
+  PASS  differential: simulated on L1-proven state = on-chain
+
+== ATTACKS on the header anchor (each sends the same delegation request) ==
+  ┌────────────────────────────────────────────────────────────────────────────────────────────┐
+  │ DEVICE: REFUSED                                                                            │
+  │ BadHeader: sync committee signature does not verify                                        │
+  └────────────────────────────────────────────────────────────────────────────────────────────┘
+  PASS  forged sync-committee signature (one bit flipped): REFUSED (sync committee signature does not verify)
+  ┌────────────────────────────────────────────────────────────────────────────────────────────┐
+  │ DEVICE: REFUSED                                                                            │
+  │ BadHeader: only 18/32 of the sync committee signed (need 2/3)                              │
+  └────────────────────────────────────────────────────────────────────────────────────────────┘
+  PASS  only 18 of 32 members signed: REFUSED (only 18/32 of the sync committee signed (need 2/3))
+  ┌────────────────────────────────────────────────────────────────────────────────────────────┐
+  │ DEVICE: REFUSED                                                                            │
+  │ BadHeader: execution payload not in beacon block at slot 88                                │
+  └────────────────────────────────────────────────────────────────────────────────────────────┘
+  PASS  host lies about the finalized state root: REFUSED (execution payload not in beacon block at slot 88)
+  ┌────────────────────────────────────────────────────────────────────────────────────────────┐
+  │ DEVICE: REFUSED                                                                            │
+  │ BadHeader: slots out of order                                                              │
+  └────────────────────────────────────────────────────────────────────────────────────────────┘
+  PASS  host claims a newer attested beacon header: REFUSED (slots out of order)
+  ┌────────────────────────────────────────────────────────────────────────────────────────────┐
+  │ DEVICE: REFUSED                                                                            │
+  │ BadHeader: header 0xd066661299dd91f18d3c3eead9ce55111e39ebc97d70a00a7ebc25257dae7ff5 is no │
+  │     t the finalized block 0x4163253b0a85584acd73caaa46145efb56bc7752c5b5698f110e0e00c4ecd5 │
+  │     04 the sync committee signed                                                           │
+  └────────────────────────────────────────────────────────────────────────────────────────────┘
+  PASS  unfinalized latest block passed off under a valid finality proof: REFUSED (header 0xd066661299dd91f18d3c3eead9ce55111e39ebc97d70a00a7ebc25257dae7ff5 is not the finalized block 0x4163253b0a85584acd73caaa46145efb56bc7752c5b5698f110e0e00c4ecd504 the sync committee signed)
+  ┌────────────────────────────────────────────────────────────────────────────────────────────┐
+  │ DEVICE: REFUSED                                                                            │
+  │ BadHeader: this device accepts only sync-committee (L1) headers; no L1 proof given         │
+  └────────────────────────────────────────────────────────────────────────────────────────────┘
+  PASS  L0-style head (oracle signature, no L1 proof): REFUSED (this device accepts only sync-committee (L1) headers; no L1 proof given)
+
+== waiting for the delegation to finalize, then an honest ETH send ==
+  finalized execution block 111 after 69 s
+
+== ROTATION: the chain is in sync-committee period 2, the device holds 1 ==
+  host: saved fixture fixtures/l1-minimal-rotation.json
+  ┌────────────────────────────────────────────────────────────────────────────────────────────┐
+  │ DEVICE: REFUSED                                                                            │
+  │ BadHeader: signature from sync-committee period 2, device holds period 1 (needs the next c │
+  │     ommittee)                                                                              │
+  └────────────────────────────────────────────────────────────────────────────────────────────┘
+  PASS  before rotating: a head signed by the period-2 committee is REFUSED
+  PASS  forged rotation (one next-committee key swapped): REFUSED (next sync committee not in the attested state)
+  PASS  forged rotation (signature bit flipped): REFUSED (sync committee signature does not verify)
+  PASS  forged rotation (under 2/3 participation): REFUSED (only 18/32 of the sync committee signed (need 2/3))
+  PASS  device ROTATED to period 2: next committee proven in a header finalized in period 1, signed by 32/32 of the old committee
+  host: saved fixture fixtures/l1-minimal-eth-send.json
+  ┌────────────────────────────────────────────────────────────────────────────────────────────┐
+  │ DEVICE: SIGN from your account -> 0xf1f1…f1F1                                              │
+  │ block 111 (verified, L1: finalized, signed by 32/32 of the sync committee)                 │
+  │ WHAT HAPPENS (simulated on proven state):                                                  │
+  │   ETH -1.000000 ETH                                                                        │
+  │ LOCKED ON-CHAIN (reverts if broken):                                                       │
+  │   ETH: you lose at most 1.000000 ETH                                                       │
+  │   your account's code: unchanged                                                           │
+  │   valid until t=1797247572                                                                 │
+  └────────────────────────────────────────────────────────────────────────────────────────────┘
+  [button] approve? -> Approve
+  PASS  1 ETH sent through the lock, on an L1-anchored view
+  PASS  differential: simulated = on-chain
+
+== ATTACK: replay an older, genuine finality update ==
+  ┌────────────────────────────────────────────────────────────────────────────────────────────┐
+  │ DEVICE: REFUSED                                                                            │
+  │ BadHeader: signature from sync-committee period 1, device holds period 2 (needs the next c │
+  │     ommittee)                                                                              │
+  └────────────────────────────────────────────────────────────────────────────────────────────┘
+  PASS  genuine but old L1 head REFUSED: signed by a past committee (device rotated)
+  device rotated its sync committee 1 time(s) during this run
+
+== RESULT: 19 PASS, 0 FAIL ==
+exit=0

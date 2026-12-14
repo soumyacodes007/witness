@@ -23,7 +23,10 @@ fn all() -> Vec<(String, Fixture)> {
     let mut v: Vec<_> = std::fs::read_dir(&dir)
         .unwrap()
         .map(|e| e.unwrap().path())
-        .filter(|p| p.file_name().unwrap().to_string_lossy().starts_with("l1-"))
+        .filter(|p| {
+            let n = p.file_name().unwrap().to_string_lossy();
+            n.starts_with("l1-") && !n.contains("rotation")
+        })
         .map(|p| (p.file_stem().unwrap().to_string_lossy().into_owned(), serde_json::from_slice(&std::fs::read(&p).unwrap()).unwrap()))
         .collect();
     v.sort_by(|a, b| a.0.cmp(&b.0));
@@ -61,11 +64,10 @@ fn tampered_l1_heads_are_refused() {
         cases.push(("signature bit", b));
         let mut b = f.bundle.clone();
         let mut h = l1(&mut b);
-        let mut bits = h.sync_bits.to_vec();
-        for (i, x) in bits.iter_mut().enumerate() {
-            if i >= 37 {
-                *x = 0; // 296 of 512 signers left: below 2/3
-            }
+        let n = h.sync_bits.len() * 8;
+        let mut bits = vec![0u8; n / 8];
+        for i in 0..(n * 300 / 512) {
+            bits[i / 8] |= 1 << (i % 8); // 300/512 (18/32) signers: below 2/3
         }
         h.sync_bits = bits.into();
         b.head.l1 = Some(h);
@@ -121,5 +123,63 @@ fn l1_bundles_simulate_under_osaka_the_devnets_fork() {
         let v = verify_and_analyze(&f.cfg, f.device, f.tip, &f.bundle, &f.intent).unwrap_or_else(|r| panic!("{name}: {r}"));
         assert!(v.analysis.refusal().is_none() && v.analysis.plan.is_some(), "{name}: {:?}", v.analysis.findings);
         assert_eq!(v.analysis.env.spec, witness_core::policy::EvmSpec::Osaka);
+    }
+}
+
+#[derive(Deserialize)]
+struct Rotation {
+    cfg: DeviceConfig,
+    update: witness_core::lightclient::CommitteeUpdate,
+}
+
+fn rotations() -> Vec<(String, Rotation)> {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures");
+    let v: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.file_name().unwrap().to_string_lossy().ends_with("rotation.json"))
+        .map(|p| (p.file_stem().unwrap().to_string_lossy().into_owned(), serde_json::from_slice(&std::fs::read(&p).unwrap()).unwrap()))
+        .collect();
+    assert!(!v.is_empty(), "no fixtures/*rotation.json");
+    v
+}
+
+#[test]
+fn rotation_moves_the_anchor_to_the_next_committee() {
+    use witness_core::lightclient::rotate;
+    for (name, r) in rotations() {
+        let a = r.cfg.l1.as_ref().unwrap();
+        let next = rotate(a, &r.update).unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert_eq!(next.period, a.period + 1, "{name}");
+        assert_eq!(next.committee.len(), a.committee.len(), "{name}");
+        assert_ne!(next.committee_root, a.committee_root, "{name}");
+        assert_eq!((next.checkpoint, next.genesis_validators_root), (a.checkpoint, a.genesis_validators_root));
+        // the same update cannot be applied twice: it is signed in the old period
+        assert!(rotate(&next, &r.update).is_err(), "{name}: re-applied");
+    }
+}
+
+#[test]
+fn forged_rotations_are_refused() {
+    use witness_core::lightclient::{CommitteeUpdate, rotate};
+    for (name, r) in rotations() {
+        let a = r.cfg.l1.as_ref().unwrap();
+        let cases: Vec<(&str, Box<dyn Fn(&mut CommitteeUpdate)>)> = vec![
+            ("swapped next key", Box::new(|u| u.next_pubkeys.swap(0, 1))),
+            ("other aggregate key", Box::new(|u| u.next_aggregate_pubkey = u.next_pubkeys[0])),
+            ("next branch", Box::new(|u| u.next_committee_branch[0].0[0] ^= 1)),
+            ("signature bit", Box::new(|u| u.head.sync_signature.0[10] ^= 1)),
+            ("participation", Box::new(|u| {
+                let n = u.head.sync_bits.len();
+                u.head.sync_bits = vec![0u8; n].into();
+            })),
+            ("finality branch", Box::new(|u| u.head.finality_branch[0].0[0] ^= 1)),
+            ("short committee", Box::new(|u| { u.next_pubkeys.pop(); })),
+        ];
+        for (what, f) in cases {
+            let mut u = r.update.clone();
+            f(&mut u);
+            assert!(rotate(a, &u).is_err(), "{name}/{what}: accepted");
+        }
     }
 }
