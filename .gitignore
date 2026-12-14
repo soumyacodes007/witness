@@ -1,0 +1,12 @@
+# build output
+target/
+contracts/out/
+contracts/cache/
+contracts/broadcast/
+# third-party Solidity libs: fetched by scripts/setup.sh at pinned tags
+contracts/lib/
+# runtime state, device keys, anything secret
+runtime/
+.env
+*.key
+.claude/
