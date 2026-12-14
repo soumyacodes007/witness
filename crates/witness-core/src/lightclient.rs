@@ -19,9 +19,14 @@
 //! current_sync_committee 86, finalized root 169, and execution payload 25 in the block body.
 //! Pre-Electra branch lengths (54 and 105) are accepted too.
 //!
-//! Limits (stated, not hidden): one sync-committee period per anchor (about 27 hours on
-//! mainnet), after which the device must be given the next committee; finalized heads
-//! only, so the device's view lags the chain head by about two epochs.
+//! 3. [`rotate`] moves the anchor to the next period: a `LightClientUpdate` signed by
+//!    2/3 of the current committee, whose finalized header is in the same period,
+//!    proves the next committee in the attested state (gindex 87). Without it, heads
+//!    signed in the next period are refused.
+//!
+//! The committee size comes from the network (512 on mainnet, 32 in the minimal
+//! preset) and is fixed at bootstrap. Finalized heads only, so the device's view lags
+//! the chain head by about two epochs.
 
 #[allow(unused_imports)]
 use crate::prelude::*;
@@ -33,6 +38,7 @@ use bls12_381::{G1Affine, G1Projective, G2Affine, G2Prepared, G2Projective, Gt, 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+/// Mainnet `SYNC_COMMITTEE_SIZE`; the minimal preset uses 32.
 pub const SYNC_COMMITTEE_SIZE: usize = 512;
 const DOMAIN_SYNC_COMMITTEE: [u8; 4] = [7, 0, 0, 0];
 const BLS_DST: &[u8] = b"BLS_SIG_BLS12381G2_XMD:SHA-256_SSWU_RO_POP_";
@@ -211,7 +217,7 @@ pub struct L1Head {
     pub attested: LcHeader,
     pub finalized: LcHeader,
     pub finality_branch: Vec<B256>,
-    /// 512 bits, little-endian bit order (SSZ Bitvector).
+    /// One bit per committee member, little-endian bit order (SSZ Bitvector).
     pub sync_bits: Bytes,
     pub sync_signature: FixedBytes<96>,
     pub signature_slot: u64,
@@ -238,6 +244,16 @@ pub struct L1Anchor {
     pub committee: Vec<Bytes>,
 }
 
+/// `LightClientUpdate`: a signed head that also carries the next period's committee,
+/// as served by `/eth/v1/beacon/light_client/updates`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CommitteeUpdate {
+    pub head: L1Head,
+    pub next_pubkeys: Vec<FixedBytes<48>>,
+    pub next_aggregate_pubkey: FixedBytes<48>,
+    pub next_committee_branch: Vec<B256>,
+}
+
 /// The finalized execution block a valid [`L1Head`] vouches for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VerifiedExec {
@@ -252,7 +268,24 @@ pub struct VerifiedExec {
 fn committee_root(pubkeys: &[FixedBytes<48>], aggregate: &FixedBytes<48>) -> B256 {
     let key_root = |k: &FixedBytes<48>| h(&leaf_bytes(&k[..32]), &leaf_bytes(&k[32..]));
     let keys: Vec<[u8; 32]> = pubkeys.iter().map(key_root).collect();
-    B256::from(h(&merkleize(&keys, SYNC_COMMITTEE_SIZE), &key_root(aggregate)))
+    B256::from(h(&merkleize(&keys, pubkeys.len()), &key_root(aggregate)))
+}
+
+/// Check a committee's size, decompress and subgroup-check every key (once, at
+/// provisioning or rotation; per-request checks reuse the stored points).
+fn load_committee(pubkeys: &[FixedBytes<48>], size: usize) -> Result<Vec<Bytes>, Refusal> {
+    if pubkeys.len() != size || size == 0 || !size.is_power_of_two() || size % 8 != 0 {
+        return Err(bad(format!("sync committee has {} keys, want {size}", pubkeys.len())));
+    }
+    let mut committee = Vec::with_capacity(size);
+    for k in pubkeys {
+        let p = Option::<G1Affine>::from(G1Affine::from_compressed(&k.0)).ok_or_else(|| bad("invalid committee key"))?;
+        if bool::from(p.is_identity()) {
+            return Err(bad("identity committee key"));
+        }
+        committee.push(Bytes::copy_from_slice(&p.to_uncompressed()));
+    }
+    Ok(committee)
 }
 
 /// Check a bootstrap against the pinned checkpoint and return the device's anchor.
@@ -263,12 +296,13 @@ pub fn bootstrap(
     forks: Vec<Fork>,
     slots_per_epoch: u64,
     epochs_per_period: u64,
+    committee_size: usize,
 ) -> Result<L1Anchor, Refusal> {
     if b.header.beacon.root() != checkpoint {
         return Err(bad("bootstrap header is not the pinned checkpoint"));
     }
-    if b.pubkeys.len() != SYNC_COMMITTEE_SIZE {
-        return Err(bad(format!("sync committee has {} keys, want {SYNC_COMMITTEE_SIZE}", b.pubkeys.len())));
+    if b.pubkeys.len() != committee_size {
+        return Err(bad(format!("sync committee has {} keys, want {committee_size}", b.pubkeys.len())));
     }
     let root = committee_root(&b.pubkeys, &b.aggregate_pubkey);
     let gindex = if b.committee_branch.len() == 6 { 86 } else { 54 };
@@ -276,14 +310,7 @@ pub fn bootstrap(
         return Err(bad("sync committee not in the checkpoint state"));
     }
     b.header.check_execution()?;
-    let mut committee = Vec::with_capacity(SYNC_COMMITTEE_SIZE);
-    for k in &b.pubkeys {
-        let p = Option::<G1Affine>::from(G1Affine::from_compressed(&k.0)).ok_or_else(|| bad("invalid committee key"))?;
-        if bool::from(p.is_identity()) {
-            return Err(bad("identity committee key"));
-        }
-        committee.push(Bytes::copy_from_slice(&p.to_uncompressed()));
-    }
+    let committee = load_committee(&b.pubkeys, committee_size)?;
     let period = b.header.beacon.slot / slots_per_epoch / epochs_per_period;
     Ok(L1Anchor {
         genesis_validators_root,
@@ -334,16 +361,13 @@ fn fast_aggregate_verify(keys: &[G1Affine], msg: &[u8; 32], sig: &[u8; 96]) -> b
 
 /// Verify a finality update against the anchor; returns the finalized execution block.
 pub fn verify_l1_head(a: &L1Anchor, u: &L1Head) -> Result<VerifiedExec, Refusal> {
-    if a.committee.len() != SYNC_COMMITTEE_SIZE || u.sync_bits.len() != SYNC_COMMITTEE_SIZE / 8 {
+    let n = a.committee.len();
+    if n == 0 || n % 8 != 0 || u.sync_bits.len() != n / 8 {
         return Err(bad("malformed sync aggregate"));
     }
-    let participants: Vec<usize> =
-        (0..SYNC_COMMITTEE_SIZE).filter(|i| u.sync_bits[i / 8] >> (i % 8) & 1 == 1).collect();
-    if participants.len() * 3 < SYNC_COMMITTEE_SIZE * 2 {
-        return Err(bad(format!(
-            "only {}/{SYNC_COMMITTEE_SIZE} of the sync committee signed (need 2/3)",
-            participants.len()
-        )));
+    let participants: Vec<usize> = (0..n).filter(|i| u.sync_bits[i / 8] >> (i % 8) & 1 == 1).collect();
+    if participants.len() * 3 < n * 2 {
+        return Err(bad(format!("only {}/{n} of the sync committee signed (need 2/3)", participants.len())));
     }
     let period = |slot: u64| slot / a.slots_per_epoch / a.epochs_per_period;
     if period(u.signature_slot) != a.period {
@@ -383,6 +407,28 @@ pub fn verify_l1_head(a: &L1Anchor, u: &L1Head) -> Result<VerifiedExec, Refusal>
         beacon_slot: u.finalized.beacon.slot,
         participants: participants.len(),
     })
+}
+
+/// Move the anchor to the next sync-committee period. The update must be signed by
+/// 2/3 of the CURRENT committee (checked exactly like a request head), its attested and
+/// finalized headers must both be in the current period (so the next committee is
+/// finalized information), and the next committee must be in the attested state.
+pub fn rotate(a: &L1Anchor, u: &CommitteeUpdate) -> Result<L1Anchor, Refusal> {
+    verify_l1_head(a, &u.head)?;
+    let period = |slot: u64| slot / a.slots_per_epoch / a.epochs_per_period;
+    if period(u.head.attested.beacon.slot) != a.period || period(u.head.finalized.beacon.slot) != a.period {
+        return Err(bad(format!(
+            "next committee must come from a finalized header in period {} (attested slot {}, finalized slot {})",
+            a.period, u.head.attested.beacon.slot, u.head.finalized.beacon.slot
+        )));
+    }
+    let root = committee_root(&u.next_pubkeys, &u.next_aggregate_pubkey);
+    let gindex = if u.next_committee_branch.len() == 6 { 87 } else { 55 };
+    if !branch_ok(root.0, &u.next_committee_branch, gindex, u.head.attested.beacon.state_root) {
+        return Err(bad("next sync committee not in the attested state"));
+    }
+    let committee = load_committee(&u.next_pubkeys, a.committee.len())?;
+    Ok(L1Anchor { period: a.period + 1, committee_root: root, committee, ..a.clone() })
 }
 
 #[cfg(test)]

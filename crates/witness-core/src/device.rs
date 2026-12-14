@@ -109,6 +109,18 @@ mod signer {
             self.key.address()
         }
 
+        /// Move the L1 anchor to the next sync-committee period. The device checks the
+        /// update itself ([`crate::lightclient::rotate`]); nothing is taken from the host.
+        pub fn rotate_l1(&mut self, u: &crate::lightclient::CommitteeUpdate) -> Result<u64, Refusal> {
+            let Some(a) = &self.cfg.l1 else {
+                return Err(Refusal::new(RefusalCode::Unsupported, "device has no L1 anchor"));
+            };
+            let next = crate::lightclient::rotate(a, u)?;
+            let p = next.period;
+            self.cfg.l1 = Some(next);
+            Ok(p)
+        }
+
         /// Full request: verify, show, confirm, sign. In hosted mode the verify half runs in
         /// a separate process; this in-process path is used by tests and the plain-Rust demo.
         pub fn handle(&mut self, bundle: &ProofBundle, intent: &Intent, ui: &mut dyn Ui) -> SignOutcome {

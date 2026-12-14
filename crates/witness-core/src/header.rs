@@ -55,7 +55,7 @@ pub fn verify_head_cfg(head: &SignedHead, cfg: &crate::policy::DeviceConfig) -> 
             format!("header {hash} is not the finalized block {} the sync committee signed", ve.block_hash),
         ));
     }
-    let anchor = format!("L1: finalized, signed by {}/512 of the sync committee", ve.participants);
+    let anchor = format!("L1: finalized, signed by {}/{} of the sync committee", ve.participants, anchor.committee.len());
     Ok(VerifiedHead { header, hash, chain_id: cfg.chain_id, anchor })
 }
 
