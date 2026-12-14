@@ -155,6 +155,9 @@ const FIXTURES: &[(&str, &[u8])] = &[
     ("bybit-safe-delegatecall", include_bytes!("../data/bybit-safe-delegatecall.bin")),
     ("hegota-migrate", include_bytes!("../data/hegota-migrate.bin")),
     ("l1-delegation", include_bytes!("../data/l1-delegation.bin")),
+    ("l1-eth-send", include_bytes!("../data/l1-eth-send.bin")),
+    ("l1-minimal-delegation", include_bytes!("../data/l1-minimal-delegation.bin")),
+    ("l1-minimal-eth-send", include_bytes!("../data/l1-minimal-eth-send.bin")),
 ];
 
 type Req = (DeviceConfig, alloy_primitives::Address, u64, Intent, ProofBundle);

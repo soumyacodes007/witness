@@ -24,8 +24,8 @@ fn main() {
     let mut expected = String::new();
     for e in std::fs::read_dir(src).unwrap() {
         let p = e.unwrap().path();
-        if p.extension().is_none_or(|x| x != "json") {
-            continue;
+        if p.extension().is_none_or(|x| x != "json") || p.to_string_lossy().contains("rotation") {
+            continue; // rotation fixtures carry an update, not a request
         }
         let f: Fixture = serde_json::from_slice(&std::fs::read(&p).unwrap()).unwrap();
         // What x86 computes, for the cross-architecture check in the rv32 bench.
