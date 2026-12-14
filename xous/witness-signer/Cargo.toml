@@ -1,0 +1,18 @@
+[package]
+name = "witness-signer"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "Trusted Witness process: key, anti-rollback tip, plan re-derivation, screen, signing"
+
+[dependencies]
+xous.workspace = true
+xous-names.workspace = true
+log-server.workspace = true
+log.workspace = true
+witness-core.workspace = true
+witness-proto.workspace = true
+witness-xous-api.workspace = true
+alloy-primitives = "1"
+alloy-signer-local = "2.8"
+serde_json = "1"
