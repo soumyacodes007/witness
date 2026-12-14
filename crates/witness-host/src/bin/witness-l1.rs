@@ -8,7 +8,7 @@
 //! exits non-zero on any FAIL.
 //!
 //! witness-l1 --el URL --cl URL --faucet-key-file FILE [--out contracts/out]
-//!            [--capture DIR] [--prefix l1-] [--spec osaka|prague] [--quick]
+//!            [--capture DIR] [--prefix l1-] [--spec osaka|prague] [--min-period N] [--quick]
 //!
 //! When the chain moves into a new sync-committee period (every ~3 minutes on a
 //! minimal-preset devnet), the host fetches the `LightClientUpdate` for the device's
@@ -204,10 +204,14 @@ fn main() -> Result<()> {
     let net = beacon.network()?;
     // A fresh chain finalizes only genesis at first, and nodes serve no bootstrap for it:
     // wait for the first post-genesis finalized checkpoint.
+    // --min-period: start from a checkpoint in that sync-committee period or later. On a
+    // fresh devnet the node's stored update for the genesis period predates finality, so
+    // a device anchored there could never rotate (it only takes finalized committees).
+    let min_period: u64 = arg("--min-period", "0").parse()?;
     let waited = Instant::now();
     let (checkpoint, cp_slot, boot) = loop {
         let (root, slot) = beacon.finalized_root()?;
-        if slot > 0 {
+        if slot > 0 && slot / net.slots_per_epoch / net.epochs_per_period >= min_period {
             match beacon.bootstrap(root) {
                 Ok(b) => break (root, slot, b),
                 Err(e) => println!("  bootstrap for slot {slot} not served yet: {e}"),
@@ -216,8 +220,8 @@ fn main() -> Result<()> {
         if waited.elapsed().as_secs() > 1200 {
             return Err(anyhow!("no finalized post-genesis checkpoint after 20 min"));
         }
-        if slot == 0 && waited.elapsed().as_secs() % 60 < 6 {
-            println!("  waiting for the first finalized checkpoint after genesis...");
+        if waited.elapsed().as_secs() % 60 < 6 {
+            println!("  waiting for a finalized checkpoint after genesis, in period >= {min_period} (finalized slot {slot})...");
         }
         std::thread::sleep(std::time::Duration::from_secs(6));
     };
@@ -317,7 +321,7 @@ fn main() -> Result<()> {
     let v = verify_and_analyze(&w.cfg.borrow(), dv, 0, &bundle, &intent);
     let host_ms = tv.elapsed().as_millis();
     t.check(v.is_ok(), &format!("L1 bundle verified (sync committee + finality + execution branches + MPT) in {host_ms} ms on the host"));
-    w.capture("l1-delegation", &mut dev, &intent, &bundle)?;
+    w.capture("delegation", &mut dev, &intent, &bundle)?;
     let fx = v.ok().map(|v| v.analysis.effects);
     let o = dev.sign(&bundle, &intent, true)?;
     let mut delegated_block = 0;
@@ -384,7 +388,7 @@ fn main() -> Result<()> {
         let fb = ch.rpc.balance(friend)?;
         let send = Intent::Account { nonce: ch.nonce(dv)?, to: friend, value: U256::from(10u128.pow(18)), data: Bytes::new(), fees: fees.clone() };
         let b = w.bundle(&dev, &send, head2)?;
-        w.capture("l1-eth-send", &mut dev, &send, &b)?;
+        w.capture("eth-send", &mut dev, &send, &b)?;
         let fx = verify_and_analyze(&w.cfg.borrow(), dv, 0, &b, &send).ok().map(|v| v.analysis.effects);
         let o = dev.sign(&b, &send, true)?;
         if let SignOutcome::SignedTx { raw, .. } = &o {

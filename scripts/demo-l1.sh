@@ -40,4 +40,4 @@ CL="$(kurtosis port print "$ENCLAVE" cl-1-lodestar-geth http)"
 echo "  EL $EL   CL $CL"
 
 "$CARGO_TARGET_DIR/release/witness-l1" --el "$EL" --cl "$CL" --faucet-key-file "$WORK/faucet.json" \
-  --out contracts/out --prefix "$([[ $PRESET == mainnet ]] && echo l1- || echo "l1-$PRESET-")"   ${QUICK:+--quick} ${WITNESS_CAPTURE:+--capture "$WITNESS_CAPTURE"}
+  --out contracts/out $([[ $PRESET == minimal ]] && echo --min-period 1) --prefix "$([[ $PRESET == mainnet ]] && echo l1- || echo "l1-$PRESET-")"   ${QUICK:+--quick} ${WITNESS_CAPTURE:+--capture "$WITNESS_CAPTURE"}
