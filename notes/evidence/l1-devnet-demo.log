@@ -1,0 +1,96 @@
+== starting the devnet (enclave witness-l1); log in /tmp/witness-l1/kurtosis.log ==
+  EL http://127.0.0.1:44631   CL http://127.0.0.1:44636
+== provisioning: pin a checkpoint, verify the light-client bootstrap ==
+  waiting for the first finalized checkpoint after genesis...
+  waiting for the first finalized checkpoint after genesis...
+  waiting for the first finalized checkpoint after genesis...
+  waiting for the first finalized checkpoint after genesis...
+  waiting for the first finalized checkpoint after genesis...
+  waiting for the first finalized checkpoint after genesis...
+  checkpoint 0xf4ace7d819d4732aab5f997ae7b5f1a835368e6191c4bb73c3ffffcecd03c17b (slot 64) pinned by the user
+  genesis_validators_root 0xe2e65e480e5d342757fc0060b9141d86db9693b5ce5dd82943d6e039a4e35882
+  sync committee period 0: 512 keys decompressed + subgroup-checked in 185 ms
+  PASS  bootstrap accepted: 512-key sync committee proven in the checkpoint state
+  PASS  bootstrap with one swapped committee key REFUSED (not in the checkpoint state)
+
+== setup: deploy the lock contracts from the faucet ==
+  WitnessAssert 0xb4A9C771854e8AB9e3C67AbD1fB8bA79CdDe8d6E
+  WitnessAccount 0xF54E6F836fB396Cb257d14ba503ACbdb4Dd7551d
+  device 0xb7D9De79726Cc4be494e871E6d3322324BC2e991 funded with 10 ETH in block 126
+
+== waiting for that block to be FINALIZED (the device only accepts finalized L1 heads) ==
+  finalized execution block 154 after 279 s
+
+== device: delegate to WitnessAccount, on an L1-verified bundle ==
+  PASS  L1 bundle verified (sync committee + finality + execution branches + MPT) in 5 ms on the host
+  host: saved fixture fixtures/l1-delegation.json
+  ┌────────────────────────────────────────────────────────────────────────────────────────────┐
+  │ DEVICE: DELEGATE your account to 0xF54E…551d (chain 3151908)                               │
+  │ block 154 (verified, L1: finalized, signed by 512/512 of the sync committee)               │
+  │ WHAT HAPPENS (simulated on proven state):                                                  │
+  │   your account will run the code of 0xF54E…551d                                            │
+  └────────────────────────────────────────────────────────────────────────────────────────────┘
+  [button] approve? -> Approve
+  PASS  delegation signed by the device, mined
+  PASS  differential: simulated on L1-proven state = on-chain
+
+== ATTACKS on the header anchor (each sends the same delegation request) ==
+  ┌────────────────────────────────────────────────────────────────────────────────────────────┐
+  │ DEVICE: REFUSED                                                                            │
+  │ BadHeader: sync committee signature does not verify                                        │
+  └────────────────────────────────────────────────────────────────────────────────────────────┘
+  PASS  forged sync-committee signature (one bit flipped): REFUSED (signature does not verify)
+  ┌────────────────────────────────────────────────────────────────────────────────────────────┐
+  │ DEVICE: REFUSED                                                                            │
+  │ BadHeader: only 300/512 of the sync committee signed (need 2/3)                            │
+  └────────────────────────────────────────────────────────────────────────────────────────────┘
+  PASS  only 300 of 512 members signed: REFUSED (need 2/3)
+  ┌────────────────────────────────────────────────────────────────────────────────────────────┐
+  │ DEVICE: REFUSED                                                                            │
+  │ BadHeader: execution payload not in beacon block at slot 160                               │
+  └────────────────────────────────────────────────────────────────────────────────────────────┘
+  PASS  host lies about the finalized state root: REFUSED (execution payload not in beacon block)
+  ┌────────────────────────────────────────────────────────────────────────────────────────────┐
+  │ DEVICE: REFUSED                                                                            │
+  │ BadHeader: slots out of order                                                              │
+  └────────────────────────────────────────────────────────────────────────────────────────────┘
+  PASS  host claims a newer attested beacon header: REFUSED ()
+  ┌────────────────────────────────────────────────────────────────────────────────────────────┐
+  │ DEVICE: REFUSED                                                                            │
+  │ BadHeader: header 0x348ef653853d744e6352c1ce6fbf624c73fe86c06a89fd9512fcc6c8bd83a44d is no │
+  │     t the finalized block 0x9d5b3e253a35d550e414af87b33d32712c1a686d3111d941507c4bceccb40e │
+  │     40 the sync committee signed                                                           │
+  └────────────────────────────────────────────────────────────────────────────────────────────┘
+  PASS  unfinalized latest block passed off under a valid finality proof: REFUSED (not the finalized block)
+  ┌────────────────────────────────────────────────────────────────────────────────────────────┐
+  │ DEVICE: REFUSED                                                                            │
+  │ BadHeader: this device accepts only sync-committee (L1) headers; no L1 proof given         │
+  └────────────────────────────────────────────────────────────────────────────────────────────┘
+  PASS  L0-style head (oracle signature, no L1 proof): REFUSED (accepts only sync-committee)
+
+== waiting for the delegation to finalize, then an honest ETH send ==
+  finalized execution block 250 after 285 s
+  host: saved fixture fixtures/l1-eth-send.json
+  ┌────────────────────────────────────────────────────────────────────────────────────────────┐
+  │ DEVICE: SIGN from your account -> 0xf1f1…f1F1                                              │
+  │ block 250 (verified, L1: finalized, signed by 512/512 of the sync committee)               │
+  │ WHAT HAPPENS (simulated on proven state):                                                  │
+  │   ETH -1.000000 ETH                                                                        │
+  │ LOCKED ON-CHAIN (reverts if broken):                                                       │
+  │   ETH: you lose at most 1.000000 ETH                                                       │
+  │   your account's code: unchanged                                                           │
+  │   valid until t=1797243279                                                                 │
+  └────────────────────────────────────────────────────────────────────────────────────────────┘
+  [button] approve? -> Approve
+  PASS  1 ETH sent through the lock, on an L1-anchored view
+  PASS  differential: simulated = on-chain
+
+== ATTACK: replay an older, genuine finality update ==
+  ┌────────────────────────────────────────────────────────────────────────────────────────────┐
+  │ DEVICE: REFUSED                                                                            │
+  │ StaleHeader: header is block 154 but this device already saw block 250                     │
+  └────────────────────────────────────────────────────────────────────────────────────────────┘
+  PASS  genuine but old L1 head REFUSED: StaleHeader (device tip = block 250)
+
+== RESULT: 14 PASS, 0 FAIL ==
+exit=0
