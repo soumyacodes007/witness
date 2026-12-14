@@ -113,3 +113,13 @@ fn an_oracle_signed_head_is_not_accepted_when_l1_is_pinned() {
         assert_eq!(refusal(&f, &b), Some(RefusalCode::BadHeader), "{name}");
     }
 }
+
+#[test]
+fn l1_bundles_simulate_under_osaka_the_devnets_fork() {
+    for (name, mut f) in all() {
+        f.cfg.spec = witness_core::policy::EvmSpec::Osaka;
+        let v = verify_and_analyze(&f.cfg, f.device, f.tip, &f.bundle, &f.intent).unwrap_or_else(|r| panic!("{name}: {r}"));
+        assert!(v.analysis.refusal().is_none() && v.analysis.plan.is_some(), "{name}: {:?}", v.analysis.findings);
+        assert_eq!(v.analysis.env.spec, witness_core::policy::EvmSpec::Osaka);
+    }
+}

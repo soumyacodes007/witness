@@ -42,6 +42,15 @@ pub fn pq_key_slot() -> B256 {
     alloy_primitives::keccak256("witness.pq.key")
 }
 
+/// The EVM rules the chain runs. The device simulates with exactly these.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum EvmSpec {
+    #[default]
+    Prague,
+    /// Fusaka's execution layer: adds the EIP-7825 per-transaction gas cap (2^24).
+    Osaka,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeviceConfig {
     pub chain_id: u64,
@@ -58,6 +67,9 @@ pub struct DeviceConfig {
     /// Set when the chain runs Hegota (EIP-7851 `SETSELFDELEGATE`).
     #[serde(default)]
     pub hegota: Option<Hegota>,
+    /// EVM fork of the chain (Prague unless provisioned otherwise).
+    #[serde(default)]
+    pub spec: EvmSpec,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -29,6 +29,8 @@ pub struct SimEnv {
     /// Hegota (EIP-7851, draft): the chain has `SETSELFDELEGATE` (0xA7).
     #[serde(default)]
     pub eip7851: bool,
+    #[serde(default)]
+    pub spec: crate::policy::EvmSpec,
 }
 
 impl SimEnv {
@@ -41,6 +43,7 @@ impl SimEnv {
             coinbase: h.beneficiary,
             prevrandao: h.mix_hash,
             eip7851: false,
+            spec: crate::policy::EvmSpec::Prague,
         }
     }
 
@@ -48,6 +51,7 @@ impl SimEnv {
     pub fn for_device(h: &Header, cfg: &crate::policy::DeviceConfig) -> Self {
         let mut e = Self::from_header(h, cfg.chain_id);
         e.eip7851 = cfg.hegota.is_some();
+        e.spec = cfg.spec;
         e
     }
 }
@@ -220,7 +224,10 @@ pub enum SimError {
 pub fn simulate<D: Database<Error = DbError>>(db: D, env: &SimEnv, tx: &SimTx) -> Result<SimOutput, SimError> {
     let mut ctx = Context::mainnet().with_db(db);
     ctx.modify_cfg(|c| {
-        c.set_spec_and_mainnet_gas_params(SpecId::PRAGUE);
+        c.set_spec_and_mainnet_gas_params(match env.spec {
+            crate::policy::EvmSpec::Prague => SpecId::PRAGUE,
+            crate::policy::EvmSpec::Osaka => SpecId::OSAKA,
+        });
         c.chain_id = env.chain_id;
         c.disable_eip3607 = true;
         c.disable_base_fee = true;
@@ -242,7 +249,10 @@ pub fn simulate<D: Database<Error = DbError>>(db: D, env: &SimEnv, tx: &SimTx) -
     let mut t = TxEnv::default();
     t.tx_type = 0;
     t.caller = tx.caller;
-    t.gas_limit = env.gas_limit.min(30_000_000);
+    t.gas_limit = env.gas_limit.min(match env.spec {
+        crate::policy::EvmSpec::Prague => 30_000_000,
+        crate::policy::EvmSpec::Osaka => revm::primitives::eip7825::TX_GAS_LIMIT_CAP,
+    });
     t.gas_price = 0;
     t.kind = TxKind::Call(tx.to);
     t.value = tx.value;
@@ -350,6 +360,7 @@ mod tests {
             coinbase: Address::ZERO,
             prevrandao: B256::ZERO,
             eip7851: on,
+            spec: crate::policy::EvmSpec::Prague,
         };
         simulate(db, &env, &SimTx { caller: CALLER, to, value: U256::ZERO, data: Bytes::new(), nonce: None }).unwrap()
     }

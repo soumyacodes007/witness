@@ -109,6 +109,7 @@ fn unprovisioned() -> DeviceConfig {
         deadline_secs: 0,
         l1: None,
         hegota: None,
+        spec: Default::default(),
     }
 }
 

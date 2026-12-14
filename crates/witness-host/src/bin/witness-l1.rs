@@ -20,7 +20,7 @@ use witness_core::bundle::{Intent, ProofBundle, SignedHead};
 use witness_core::device::{SignOutcome, verify_and_analyze};
 use witness_core::header::decode_header;
 use witness_core::lightclient::{self, L1Head};
-use witness_core::policy::{Allowlist, DeviceConfig};
+use witness_core::policy::{EvmSpec, Allowlist, DeviceConfig};
 use witness_core::refusal::RefusalCode;
 use witness_host::beacon::{Beacon, header_rlp, l1_signed_head};
 use witness_host::chain::{BlindWallet, Chain};
@@ -194,6 +194,11 @@ fn main() -> Result<()> {
         deadline_secs: 3600,
         l1: Some(anchor),
         hegota: None,
+        // Kurtosis' default devnet starts at Fulu, so its execution layer runs Osaka.
+        spec: match arg("--spec", "osaka").as_str() {
+            "prague" => EvmSpec::Prague,
+            _ => EvmSpec::Osaka,
+        },
     };
     let mut dev = Device::local(cfg.clone())?;
     let dv = dev.address();

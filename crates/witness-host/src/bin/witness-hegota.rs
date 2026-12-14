@@ -139,6 +139,7 @@ fn main() -> Result<()> {
             migrator,
             migrator_codehash: ch.code_hash(migrator)?,
         }),
+        spec: Default::default(), // Anvil --hardfork prague
     };
     let mut dev = match arg("--device", "local").as_str() {
         "local" => Device::local(cfg.clone())?,

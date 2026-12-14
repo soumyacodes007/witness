@@ -215,6 +215,7 @@ fn main() -> Result<()> {
         deadline_secs: 3600,
         l1: None,
         hegota: None,
+        spec: Default::default(),
     };
     let mut dev = match arg("--device", "local").as_str() {
         "local" => Device::local(cfg.clone())?,
