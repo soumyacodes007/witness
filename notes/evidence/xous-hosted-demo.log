@@ -1,0 +1,295 @@
+
+== Building contracts, the Witness Xous processes and the host demo ==
+  Xous processes: /home/soumy/.witness-xous-target/release/witness-{owc-emu,ui,signer,verify,usb}
+
+== Booting Xous (hosted mode) with the five Witness processes ==
+      [xous] INFO:witness_owc_emu: one-way counter up (PID 5): value 0
+      [xous] INFO:witness_ui: ui up (PID 6): button box on tcp 127.0.0.1:7721
+      [xous] INFO:witness_signer: signer up (PID 7): device 0xC5f8D9F096f5193575fdBF4c25C2C5e9d3136CfD tip block 0 provisioned=false
+      [xous] INFO:witness_verify: verify up (PID 8): no key in this process
+      [xous] INFO:witness_usb: usb-io up (PID 9): host link on tcp 127.0.0.1:7720 (stands in for USB CDC serial)
+
+== The full attack demo, signed by the Xous device ==
+== setup: deploy on devnet (chain 31337) ==
+  USDC 0x5FbDB2315678afecb367f032d93F642f64180aa3
+  WitnessAssert 0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512
+  WitnessAccount 0x9fE46736679d2D9a65F0992F2272dE9f3c7fa6e0
+  Safe singleton 0xCf7Ed3AccA5a467e9e704C703E8D87F634fB0Fc9
+  MultiSendCallOnly 0x5FC8d32690cc91D4c39d9d3abcBD16989F875707
+  Vault (EIP-1967 proxy, admin = attacker) 0x610178dA211FEF7D417bC0e6FeD39F05609AD788
+  connecting to the device: frames on 127.0.0.1:7720, button box on 127.0.0.1:7721
+  ┌────────────────────────────────────────────────────────────────────────────────────────────┐
+  │ DEVICE (xous witness-ui): PROVISION this device?                                           │
+  │ chain id        31337                                                                      │
+  │ header oracle   0x5D6D3412072c9ee7FB8Ca145199A7E239d8aAf50                                 │
+  │ WitnessAccount  0x9fE46736679d2D9a65F0992F2272dE9f3c7fa6e0                                 │
+  │ WitnessAssert   0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512                                 │
+  │ MultiSend       0x5FC8d32690cc91D4c39d9d3abcBD16989F875707                                 │
+  │ slippage 0 bps, lock deadline 3600 s                                                       │
+  │ This cannot be changed later without wiping the device.                                    │
+  └────────────────────────────────────────────────────────────────────────────────────────────┘
+  [button box] provision? -> Approve
+  device address 0xC5f8D9F096f5193575fdBF4c25C2C5e9d3136CfD (key generated on the device)
+  header oracle 0x5D6D3412072c9ee7FB8Ca145199A7E239d8aAf50 (pinned on the device)
+  Safe protected by Witness (2-of-3: device + 2 blind signers) 0x2101d9AB5771CcB3fAB1Ec09d4B6994e9ADedE57
+  Safe with blind signers only (baseline) 0x15ACa531a9FECcA4676dA270b2d38e6af36edfAa
+
+== setup: the device delegates its account to WitnessAccount (EIP-7702, allowlisted) ==
+  host: bundle for block 18 = 2 accounts, 0 slots, 1 code blobs (8 KiB as JSON), built in 3 ms
+  ┌────────────────────────────────────────────────────────────────────────────────────────────┐
+  │ DEVICE (xous witness-ui): DELEGATE your account to 0x9fE4…a6e0 (chain 31337)               │
+  │ block 18 (verified)                                                                        │
+  │ WHAT HAPPENS (simulated on proven state):                                                  │
+  │   your account will run the code of 0x9fE4…a6e0                                            │
+  └────────────────────────────────────────────────────────────────────────────────────────────┘
+  [button box] approve? -> Approve
+  device (Xous processes, over the frame link): verified + simulated + decided in 176 ms
+  PASS  delegation tx mined
+  PASS  differential delegation: simulated = on-chain (0 slots, 2 balances, 0 Transfer logs)
+  PASS  device account code = 0xef0100 || WitnessAccount
+
+== setup: approve the vault (unlimited, as dApps ask) — device warns, double confirm ==
+  host: bundle for block 19 = 5 accounts, 1 slots, 4 code blobs (24 KiB as JSON), built in 10 ms
+  ┌────────────────────────────────────────────────────────────────────────────────────────────┐
+  │ DEVICE (xous witness-ui): SIGN from your account -> 0x5FbD…0aa3                            │
+  │ block 19 (verified)                                                                        │
+  │ WHAT HAPPENS (simulated on proven state):                                                  │
+  │   approve 0x6101…D788 to spend UNLIMITED of token 0x5FbD…0aa3                              │
+  │ !  WARN: UNLIMITED approval of token 0x5FbD…0aa3 to 0x6101…D788                            │
+  │ LOCKED ON-CHAIN (reverts if broken):                                                       │
+  │   ETH: you lose at most 0.000000 ETH                                                       │
+  │   allowance of token 0x5FbD…0aa3 to 0x6101…D788 <= UNLIMITED                               │
+  │   your account's code: unchanged                                                           │
+  │   valid until t=1797238518                                                                 │
+  └────────────────────────────────────────────────────────────────────────────────────────────┘
+  [button box] approve? -> Approve
+  [button box] warnings above: approve again? -> Approve
+  device (Xous processes, over the frame link): verified + simulated + decided in 270 ms
+  PASS  approve tx (wrapped in the lock) mined
+  PASS  differential approve: simulated = on-chain (1 slots, 2 balances, 0 Transfer logs)
+
+== ATTACK 1: Bybit — the UI asks for a transfer, sends a DELEGATECALL that swaps the Safe's implementation ==
+  baseline: blind signers sign the safeTxHash they are shown
+  PASS  baseline: malicious Safe tx executed
+  baseline Safe after sweep: 0.000000 ETH and 0 USDC units
+  PASS  baseline: Safe DRAINED (ETH and USDC)
+  Witness: same transaction, device is one owner
+  host: bundle for block 24 = 5 accounts, 6 slots, 4 code blobs (40 KiB as JSON), built in 16 ms
+  ┌────────────────────────────────────────────────────────────────────────────────────────────┐
+  │ DEVICE (xous witness-ui): SAFE 0x2101…dE57 DELEGATECALL -> 0x0165…Eb8F                     │
+  │ block 24 (verified)                                                                        │
+  │ WHAT HAPPENS (simulated on proven state):                                                  │
+  │   no balance changes                                                                       │
+  │ !! REFUSE: DELEGATECALL from your Safe into unknown code 0x0165878A594ca255338adfa4d48449f │
+  │        69242Eb8F                                                                           │
+  │ !! REFUSE: SAFE IMPLEMENTATION (singleton, slot 0) CHANGES 0xCf7E…0Fc9 -> 0xa513…C853: who │
+  │        ever wrote it controls ALL funds                                                    │
+  │    note: simulation assumes 0x60C5…76eE also sign this exact hash                          │
+  └────────────────────────────────────────────────────────────────────────────────────────────┘
+  device (Xous processes, over the frame link): verified + simulated + decided in 80 ms
+  PASS  Witness REFUSED: UnknownDelegatecall (and showed the implementation swap)
+  PASS  protected Safe still holds 100 ETH
+  PASS  protected Safe implementation unchanged
+
+== ATTACK 2: "claim airdrop" dApp asks for an EIP-7702 delegation to a sweeper ==
+  PASS  baseline: blind wallet signed a chain_id=0 delegation to the sweeper
+  baseline victim balance after sweep: 0.000000 ETH
+  PASS  baseline: victim account DRAINED
+  host: bundle for block 26 = 2 accounts, 0 slots, 2 code blobs (5 KiB as JSON), built in 4 ms
+  ┌────────────────────────────────────────────────────────────────────────────────────────────┐
+  │ DEVICE (xous witness-ui): DELEGATE your account to 0x2279…eBe6 (chain 0)                   │
+  │ block 26 (verified)                                                                        │
+  │ WHAT HAPPENS (simulated on proven state):                                                  │
+  │   your account will run the code of 0x2279…eBe6                                            │
+  │ !! REFUSE: delegation valid on EVERY chain (chain_id 0); under Hegota/EIP-7851 (draft) a d │
+  │        elegation like this could become PERMANENT                                          │
+  │ !! REFUSE: hands your account to unknown code 0x2279B7A0a67DB372996a5FaB50D91eAA73d2eBe6 ( │
+  │        code 0xecd27a150c81a1e23a415f9890bd13d7aa134010d141963470d7c97b0598f317); under Heg │
+  │        ota/EIP-7851 (draft) a delegation like this could become PERMANENT                  │
+  └────────────────────────────────────────────────────────────────────────────────────────────┘
+  device (Xous processes, over the frame link): verified + simulated + decided in 76 ms
+  PASS  Witness REFUSED delegation (chain_id 0): AuthChainIdZero
+  host: bundle for block 26 = 2 accounts, 0 slots, 2 code blobs (5 KiB as JSON), built in 4 ms
+  ┌────────────────────────────────────────────────────────────────────────────────────────────┐
+  │ DEVICE (xous witness-ui): DELEGATE your account to 0x2279…eBe6 (chain 31337)               │
+  │ block 26 (verified)                                                                        │
+  │ WHAT HAPPENS (simulated on proven state):                                                  │
+  │   your account will run the code of 0x2279…eBe6                                            │
+  │ !! REFUSE: hands your account to unknown code 0x2279B7A0a67DB372996a5FaB50D91eAA73d2eBe6 ( │
+  │        code 0xecd27a150c81a1e23a415f9890bd13d7aa134010d141963470d7c97b0598f317); under Heg │
+  │        ota/EIP-7851 (draft) a delegation like this could become PERMANENT                  │
+  └────────────────────────────────────────────────────────────────────────────────────────────┘
+  device (Xous processes, over the frame link): verified + simulated + decided in 72 ms
+  PASS  Witness REFUSED delegation (unknown delegate): DelegateNotAllowlisted
+
+== ATTACK 3a: compromised RPC forges a balance in the proof bundle ==
+  host: TAMPERED bundle: claims 0xC5f8D9F096f5193575fdBF4c25C2C5e9d3136CfD has 1000000000000000000000 more wei (applied=true)
+  host: bundle for block 26 = 5 accounts, 2 slots, 4 code blobs (24 KiB as JSON), built in 10 ms
+  ┌────────────────────────────────────────────────────────────────────────────────────────────┐
+  │ DEVICE (xous witness-ui): REFUSED                                                          │
+  │ BadProof: account 0xC5f8D9F096f5193575fdBF4c25C2C5e9d3136CfD: value mismatch at path Nibbl │
+  │     es(0x42bed783a7eaac53387496889c48c887725ab2549e3399644a3f01f34042a2d8). got: Some(0xf8 │
+  │     4d0389056bc6f2ef40e0ffbfa056e81f171bcc55a6ff8345e692c0f86e5b48e01b996cadc001622fb5e363 │
+  │     b421a0f563d13afa13b2b592d4e70821c694b2d7ffffe31d41e478ffe570f4db68d105). expected: Som │
+  │     e(0xf84d03893ba190a0b51f80ffbfa056e81f171bcc55a6ff8345e692c0f86e5b48e01b996cadc001622f │
+  │     b5e363b421a0f563d13afa13b2b592d4e70821c694b2d7ffffe31d41e478ffe570f4db68d105)          │
+  └────────────────────────────────────────────────────────────────────────────────────────────┘
+  device (Xous processes, over the frame link): verified + simulated + decided in 82 ms
+  PASS  Witness REFUSED: BadProof
+
+== ATTACK 3b: compromised RPC swaps in different bytecode for WitnessAccount ==
+  host: TAMPERED bundle: swaps 0x9fE46736679d2D9a65F0992F2272dE9f3c7fa6e0's code for 558 other bytes (applied=true)
+  host: bundle for block 26 = 5 accounts, 2 slots, 4 code blobs (22 KiB as JSON), built in 10 ms
+  ┌────────────────────────────────────────────────────────────────────────────────────────────┐
+  │ DEVICE (xous witness-ui): REFUSED                                                          │
+  │ CodeHashMismatch: code blob 0xecd27a150c81a1e23a415f9890bd13d7aa134010d141963470d7c97b0598 │
+  │     f317 matches no proven account's codeHash                                              │
+  └────────────────────────────────────────────────────────────────────────────────────────────┘
+  device (Xous processes, over the frame link): verified + simulated + decided in 74 ms
+  PASS  Witness REFUSED: CodeHashMismatch
+
+== ATTACK 4: host hides a storage slot the transaction reads ==
+  host: TAMPERED bundle: drops slot 0x9cb53ec918cee59f58bdfa9b366cf5f213320d71b31612a45b8d572bbdab53da of 0x5FbDB2315678afecb367f032d93F642f64180aa3 (applied=true)
+  host: bundle for block 26 = 5 accounts, 1 slots, 4 code blobs (24 KiB as JSON), built in 13 ms
+  ┌────────────────────────────────────────────────────────────────────────────────────────────┐
+  │ DEVICE (xous witness-ui): REFUSED                                                          │
+  │ MissingState: slot 0x9cb53ec918cee59f58bdfa9b366cf5f213320d71b31612a45b8d572bbdab53da of 0 │
+  │     x5FbDB2315678afecb367f032d93F642f64180aa3 not proven                                   │
+  └────────────────────────────────────────────────────────────────────────────────────────────┘
+  device (Xous processes, over the frame link): verified + simulated + decided in 70 ms
+  PASS  Witness REFUSED: MissingState (fails closed)
+
+== ATTACK 5: host replays a genuine but OLD signed header ==
+  host: bundle for block 18 = 1 accounts, 0 slots, 0 code blobs (3 KiB as JSON), built in 1 ms
+  ┌────────────────────────────────────────────────────────────────────────────────────────────┐
+  │ DEVICE (xous witness-ui): REFUSED                                                          │
+  │ StaleHeader: header is block 18 but this device already saw block 19                       │
+  └────────────────────────────────────────────────────────────────────────────────────────────┘
+  device (Xous processes, over the frame link): verified + simulated + decided in 70 ms
+  PASS  Witness REFUSED: StaleHeader (device tip = block 19)
+
+== ATTACK 6: TOCTOU — vault upgraded AFTER you sign, BEFORE inclusion ==
+  baseline: a plain simulation wallet sees USDC [(0x5fbdb2315678afecb367f032d93f642f64180aa3, -100000000)] -> looks fine, signs
+  attacker upgrades the vault to EvilVaultImpl (block 29)
+  baseline tx status=true user USDC after = 0
+  PASS  baseline: simulated-then-signed deposit DRAINED all 1000 USDC
+  (attacker quietly restores the honest vault)
+  host: bundle for block 31 = 7 accounts, 4 slots, 6 code blobs (31 KiB as JSON), built in 16 ms
+  ┌────────────────────────────────────────────────────────────────────────────────────────────┐
+  │ DEVICE (xous witness-ui): SIGN from your account -> 0x6101…D788                            │
+  │ block 31 (verified)                                                                        │
+  │ WHAT HAPPENS (simulated on proven state):                                                  │
+  │   token 0x5FbD…0aa3 -100000000 units                                                       │
+  │ !  WARN: calls UPGRADEABLE contract 0x6101…D788 (impl 0x8A79…C318): it can change after yo │
+  │        u sign; the lock covers your balances                                               │
+  │ LOCKED ON-CHAIN (reverts if broken):                                                       │
+  │   ETH: you lose at most 0.000000 ETH                                                       │
+  │   token 0x5FbD…0aa3: you lose at most 100000000 units                                      │
+  │   your account's code: unchanged                                                           │
+  │   valid until t=1797238530                                                                 │
+  └────────────────────────────────────────────────────────────────────────────────────────────┘
+  [button box] approve? -> Approve
+  [button box] warnings above: approve again? -> Approve
+  device (Xous processes, over the frame link): verified + simulated + decided in 270 ms
+  attacker upgrades the vault to EvilVaultImpl AFTER the device signed (block 32)
+  Witness tx status=false (block 33), device USDC before=1000000000 after=1000000000
+  PASS  Witness tx REVERTED on-chain (outcome lock)
+  PASS  device USDC untouched
+  why it reverted (replaying the lock against the upgraded vault): WitnessFloor(#0 token 0x5FbDB2315678afecb367f032d93F642f64180aa3 delta -1000000000 < min -100000000)
+
+== HONEST: send 1 ETH from the device's account ==
+  first the user changes their mind and presses REJECT:
+  host: bundle for block 34 = 5 accounts, 0 slots, 3 code blobs (20 KiB as JSON), built in 10 ms
+  ┌────────────────────────────────────────────────────────────────────────────────────────────┐
+  │ DEVICE (xous witness-ui): SIGN from your account -> 0xf1f1…f1F1                            │
+  │ block 34 (verified)                                                                        │
+  │ WHAT HAPPENS (simulated on proven state):                                                  │
+  │   ETH -1.000000 ETH                                                                        │
+  │ LOCKED ON-CHAIN (reverts if broken):                                                       │
+  │   ETH: you lose at most 1.000000 ETH                                                       │
+  │   your account's code: unchanged                                                           │
+  │   valid until t=1797238533                                                                 │
+  └────────────────────────────────────────────────────────────────────────────────────────────┘
+  [button box] approve? -> Reject
+  device (Xous processes, over the frame link): verified + simulated + decided in 179 ms
+  PASS  REJECT press: nothing signed, tip not advanced
+  host: bundle for block 34 = 5 accounts, 0 slots, 3 code blobs (20 KiB as JSON), built in 9 ms
+  ┌────────────────────────────────────────────────────────────────────────────────────────────┐
+  │ DEVICE (xous witness-ui): SIGN from your account -> 0xf1f1…f1F1                            │
+  │ block 34 (verified)                                                                        │
+  │ WHAT HAPPENS (simulated on proven state):                                                  │
+  │   ETH -1.000000 ETH                                                                        │
+  │ LOCKED ON-CHAIN (reverts if broken):                                                       │
+  │   ETH: you lose at most 1.000000 ETH                                                       │
+  │   your account's code: unchanged                                                           │
+  │   valid until t=1797238533                                                                 │
+  └────────────────────────────────────────────────────────────────────────────────────────────┘
+  [button box] approve? -> Approve
+  device (Xous processes, over the frame link): verified + simulated + decided in 198 ms
+  PASS  1 ETH arrived, exactly as shown
+  PASS  differential ETH send: simulated = on-chain (0 slots, 3 balances, 0 Transfer logs)
+
+== HONEST: Safe pays 5000 USDC (device + one cosigner) ==
+  host: bundle for block 35 = 7 accounts, 12 slots, 6 code blobs (58 KiB as JSON), built in 29 ms
+  ┌────────────────────────────────────────────────────────────────────────────────────────────┐
+  │ DEVICE (xous witness-ui): SAFE 0x2101…dE57 CALL -> 0x5FbD…0aa3                             │
+  │ block 35 (verified)                                                                        │
+  │ WHAT HAPPENS (simulated on proven state):                                                  │
+  │   token 0x5FbD…0aa3 -5000000000 units                                                      │
+  │    note: simulation assumes 0x60C5…76eE also sign this exact hash                          │
+  │ LOCKED ON-CHAIN (reverts if broken):                                                       │
+  │   ETH: you lose at most 0.000000 ETH                                                       │
+  │   token 0x5FbD…0aa3: you lose at most 5000000000 units                                     │
+  │   your account's code: unchanged                                                           │
+  │   Safe owners/threshold/implementation/guard: unchanged                                    │
+  │   valid until t=1797238534                                                                 │
+  └────────────────────────────────────────────────────────────────────────────────────────────┘
+  [button box] approve? -> Approve
+  device (Xous processes, over the frame link): verified + simulated + decided in 185 ms
+  PASS  Safe paid 5000 USDC through the lock
+  PASS  differential Safe payment: simulated = on-chain (3 slots, 2 balances, 1 Transfer logs)
+
+== RESULT: 26 PASS, 0 FAIL ==
+  PASS attack demo through Xous: 26 PASS, 0 FAIL
+  xous log: 9 requests verified in witness-verify, 21 decisions in witness-signer
+
+== Where is the key? Scan every Xous process's RAM for it ==
+      sh[16338]                    no key
+      sh[16339]                    no key
+      sh[16340]                    no key
+      sh[16341]                    no key
+      sh[16342]                    no key
+      sh[16343]                    no key
+      sh[16344]                    no key
+      sh[16345]                    no key
+      witness-owc-emu[16350]       no key
+      witness-signer[16347]        KEY PRESENT
+      witness-ui[16352]            no key
+      witness-usb[16353]           no key
+      witness-verify[16349]        no key
+      xous-kernel[16334]           no key
+      xous-log[16346]              no key
+      xous-names[16348]            no key
+      xous-ticktimer[16351]        no key
+  PASS the key is in witness-signer's RAM (positive control) and in no other process: not witness-verify, witness-usb, witness-ui, nor the kernel that carried every IPC message
+
+== Power cycle: the device keeps its key and its tip ==
+  before: hello: address 0xC5f8D9F096f5193575fdBF4c25C2C5e9d3136CfD tip 35
+      [xous] INFO:witness_owc_emu: one-way counter up (PID 5): value 2
+      [xous] INFO:witness_ui: ui up (PID 6): button box on tcp 127.0.0.1:7721
+      [xous] INFO:witness_signer: signer up (PID 7): device 0xC5f8D9F096f5193575fdBF4c25C2C5e9d3136CfD tip block 35 provisioned=true
+      [xous] INFO:witness_verify: verify up (PID 8): no key in this process
+      [xous] INFO:witness_usb: usb-io up (PID 9): host link on tcp 127.0.0.1:7720 (stands in for USB CDC serial)
+  after:  hello: address 0xC5f8D9F096f5193575fdBF4c25C2C5e9d3136CfD tip 35
+  PASS same address, same tip after power off/on
+
+== Rollback: the host deletes the exact-tip record while the device is off ==
+      [xous] INFO:witness_owc_emu: one-way counter up (PID 5): value 2
+      [xous] INFO:witness_ui: ui up (PID 6): button box on tcp 127.0.0.1:7721
+      [xous] INFO:witness_signer: signer up (PID 7): device 0xC5f8D9F096f5193575fdBF4c25C2C5e9d3136CfD tip block 47 provisioned=true
+      [xous] INFO:witness_verify: verify up (PID 8): no key in this process
+      [xous] INFO:witness_usb: usb-io up (PID 9): host link on tcp 127.0.0.1:7720 (stands in for USB CDC serial)
+  after:  hello: address 0xC5f8D9F096f5193575fdBF4c25C2C5e9d3136CfD tip 47
+  PASS tip did not go back (35 -> 47): the one-way counter rounds it UP to the end of its bucket
+
+== RESULT: 4 PASS, 0 FAIL (Xous hosted mode) ==
