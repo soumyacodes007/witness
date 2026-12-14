@@ -1,0 +1,139 @@
+== LeanKey device: provision a leanSig key (toy8 params), read its public key ==
+  leanSig pubkey 83dd433928f4c668f44d14609275f1339392de4cbce524315480aa5ee788b8159e0d4366ce51845cf5b12032c62cd0709a6dc619
+== setup: deploy on devnet (chain 31337) ==
+  PASS  migrator runtime = PUSH1 0 CALLDATALOAD SETSELFDELEGATE (0xA7)
+  WitnessAccount 0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512
+  WitnessPQAccount 0x9fE46736679d2D9a65F0992F2272dE9f3c7fa6e0 (pinned)
+  migrator 0xDc64a140Aa3E981100a9becA4E685f962f0cF6C9 (pinned)
+  user's leanSig pubkey (52 bytes, from LeanKey) -> key id 0x8e45afa46136c9d6e31d26c73b62b6577cce9eaf42c9d1d38c97d49bb3174838
+  device address 0x9CBD4Fe3Ed3C11cb99eb74AAbbA1E9E6c6661498
+
+== setup: the device delegates its account to WitnessAccount (EIP-7702) ==
+  host: bundle for block 7 = 2 accounts, 0 slots, 1 code blobs
+  ┌────────────────────────────────────────────────────────────────────────────────────────────┐
+  │ DEVICE: DELEGATE your account to 0xe7f1…0512 (chain 31337)                                 │
+  │ block 7 (verified, L0: header oracle)                                                      │
+  │ WHAT HAPPENS (simulated on proven state):                                                  │
+  │   your account will run the code of 0xe7f1…0512                                            │
+  └────────────────────────────────────────────────────────────────────────────────────────────┘
+  [button] approve? -> Approve
+  PASS  delegation tx mined
+  PASS  device account code = 0xef0100 || WitnessAccount
+
+== 1. honest migration: into the pinned PQ account, with YOUR leanSig key ==
+  host: bundle for block 8 = 6 accounts, 1 slots, 5 code blobs
+  PASS  device EVM ran SETSELFDELEGATE: effect = account -> 0xef0101 || WitnessPQAccount, key id = yours
+  PASS  code is unchanged during the tx (EIP-7851 defers the write), so the lock's code check still holds
+  ┌────────────────────────────────────────────────────────────────────────────────────────────┐
+  │ DEVICE: SIGN from your account -> 0x9CBD…1498                                              │
+  │ block 8 (verified, L0: header oracle)                                                      │
+  │ WHAT HAPPENS (simulated on proven state):                                                  │
+  │   ECDSA KEY DISABLED FOREVER; account now runs 0x9fE4…a6e0 (EIP-7851)                      │
+  │ !  WARN: PERMANENT: your ECDSA key is disabled forever (EIP-7851), nothing can undo it. Yo │
+  │        ur account moves to the post-quantum account 0x9fE4…a6e0, controlled by YOUR leanSi │
+  │        g key 0x8e45afa4…4838                                                               │
+  │ LOCKED ON-CHAIN (reverts if broken):                                                       │
+  │   ETH: you lose at most 0.000000 ETH                                                       │
+  │   your account's code: unchanged                                                           │
+  │   valid until t=1797243515                                                                 │
+  └────────────────────────────────────────────────────────────────────────────────────────────┘
+  [button] approve? -> Reject
+  PASS  REJECT at the PERMANENT warning: nothing signed
+  ┌────────────────────────────────────────────────────────────────────────────────────────────┐
+  │ DEVICE: SIGN from your account -> 0x9CBD…1498                                              │
+  │ block 8 (verified, L0: header oracle)                                                      │
+  │ WHAT HAPPENS (simulated on proven state):                                                  │
+  │   ECDSA KEY DISABLED FOREVER; account now runs 0x9fE4…a6e0 (EIP-7851)                      │
+  │ !  WARN: PERMANENT: your ECDSA key is disabled forever (EIP-7851), nothing can undo it. Yo │
+  │        ur account moves to the post-quantum account 0x9fE4…a6e0, controlled by YOUR leanSi │
+  │        g key 0x8e45afa4…4838                                                               │
+  │ LOCKED ON-CHAIN (reverts if broken):                                                       │
+  │   ETH: you lose at most 0.000000 ETH                                                       │
+  │   your account's code: unchanged                                                           │
+  │   valid until t=1797243515                                                                 │
+  └────────────────────────────────────────────────────────────────────────────────────────────┘
+  [button] approve? -> Approve
+  [button] warnings above: approve again? -> Approve
+  PASS  double-confirmed: device signed the locked migration (not broadcast: no chain runs 0xA7 yet)
+
+== 2. same call, attacker's PQ key: permanent lockout ==
+  host: bundle for block 8 = 5 accounts, 1 slots, 4 code blobs
+  ┌────────────────────────────────────────────────────────────────────────────────────────────┐
+  │ DEVICE: SIGN from your account -> 0x9CBD…1498                                              │
+  │ block 8 (verified, L0: header oracle)                                                      │
+  │ WHAT HAPPENS (simulated on proven state):                                                  │
+  │   ECDSA KEY DISABLED FOREVER; account now runs 0x9fE4…a6e0 (EIP-7851)                      │
+  │ !! REFUSE: PERMANENT: your ECDSA key is disabled forever (EIP-7851), nothing can undo it.  │
+  │        Control passes to PQ key 0x8549ff78…6aa1, which is NOT your key 0x8e45afa4…4838     │
+  │ !! REFUSE: unexpected write to your account's storage slot 0x5d6d2fad4729f56dd810677bd3b9b │
+  │        6312004d9b589398ec79a5ad098e524c671                                                 │
+  └────────────────────────────────────────────────────────────────────────────────────────────┘
+  PASS  Witness REFUSED: PermanentLockout (PQ key is not yours)
+
+== 3. into another PQ account (same code, attacker's address) ==
+  host: bundle for block 8 = 5 accounts, 1 slots, 4 code blobs
+  ┌────────────────────────────────────────────────────────────────────────────────────────────┐
+  │ DEVICE: SIGN from your account -> 0x9CBD…1498                                              │
+  │ block 8 (verified, L0: header oracle)                                                      │
+  │ WHAT HAPPENS (simulated on proven state):                                                  │
+  │   ECDSA KEY DISABLED FOREVER; account now runs 0xCf7E…0Fc9 (EIP-7851)                      │
+  │ !! REFUSE: PERMANENT: your ECDSA key is disabled forever (EIP-7851), nothing can undo it.  │
+  │        Your account is handed to unknown code 0xCf7Ed3AccA5a467e9e704C703E8D87F634fB0Fc9 ( │
+  │        code 0xe2973266…b5c4)                                                               │
+  │ !! REFUSE: unexpected write to your account's storage slot 0x5d6d2fad4729f56dd810677bd3b9b │
+  │        6312004d9b589398ec79a5ad098e524c671                                                 │
+  └────────────────────────────────────────────────────────────────────────────────────────────┘
+  PASS  Witness REFUSED: PermanentLockout (unknown delegate)
+
+== 4. into the attacker's EOA (an empty delegate bricks the account) ==
+  host: bundle for block 8 = 5 accounts, 1 slots, 3 code blobs
+  ┌────────────────────────────────────────────────────────────────────────────────────────────┐
+  │ DEVICE: SIGN from your account -> 0x9CBD…1498                                              │
+  │ block 8 (verified, L0: header oracle)                                                      │
+  │ WHAT HAPPENS (simulated on proven state):                                                  │
+  │   ECDSA KEY DISABLED FOREVER; account now runs 0x7099…79C8 (EIP-7851)                      │
+  │ !! REFUSE: PERMANENT: your ECDSA key is disabled forever (EIP-7851), nothing can undo it.  │
+  │        Your account is handed to unknown code 0x70997970C51812dc3A010C7d01b50e0d17dc79C8 ( │
+  │        code 0xc5d24601…a470)                                                               │
+  │ !! REFUSE: unexpected write to your account's storage slot 0x5d6d2fad4729f56dd810677bd3b9b │
+  │        6312004d9b589398ec79a5ad098e524c671                                                 │
+  └────────────────────────────────────────────────────────────────────────────────────────────┘
+  PASS  Witness REFUSED: PermanentLockout (delegate has no code)
+
+== 5. through an unpinned migrator (same opcode, other code hash) ==
+  host: bundle for block 8 = 5 accounts, 1 slots, 4 code blobs
+  ┌────────────────────────────────────────────────────────────────────────────────────────────┐
+  │ DEVICE: SIGN from your account -> 0x9CBD…1498                                              │
+  │ block 8 (verified, L0: header oracle)                                                      │
+  │ WHAT HAPPENS (simulated on proven state):                                                  │
+  │   ECDSA KEY DISABLED FOREVER; account now runs 0x9fE4…a6e0 (EIP-7851)                      │
+  │ !! REFUSE: DELEGATECALL from your account into unknown code 0x5FC8d32690cc91D4c39d9d3abcBD │
+  │        16989F875707                                                                        │
+  │ !  WARN: PERMANENT: your ECDSA key is disabled forever (EIP-7851), nothing can undo it. Yo │
+  │        ur account moves to the post-quantum account 0x9fE4…a6e0, controlled by YOUR leanSi │
+  │        g key 0x8e45afa4…4838                                                               │
+  └────────────────────────────────────────────────────────────────────────────────────────────┘
+  PASS  Witness REFUSED: UnknownDelegatecall
+
+== 6. control: a pre-Hegota device (no 0xA7) on the honest bundle ==
+  host: bundle for block 8 = 6 accounts, 1 slots, 5 code blobs
+  PASS  without EIP-7851 the opcode halts and the migration fails: Some(ExecutionFailed)
+  ┌────────────────────────────────────────────────────────────────────────────────────────────┐
+  │ DEVICE: SIGN from your account -> 0x9CBD…1498                                              │
+  │ block 8 (verified, L0: header oracle)                                                      │
+  │ WHAT HAPPENS (simulated on proven state):                                                  │
+  │   ECDSA KEY DISABLED FOREVER; account now runs 0x9fE4…a6e0 (EIP-7851)                      │
+  │ !  WARN: PERMANENT: your ECDSA key is disabled forever (EIP-7851), nothing can undo it. Yo │
+  │        ur account moves to the post-quantum account 0x9fE4…a6e0, controlled by YOUR leanSi │
+  │        g key 0x8e45afa4…4838                                                               │
+  │ LOCKED ON-CHAIN (reverts if broken):                                                       │
+  │   ETH: you lose at most 0.000000 ETH                                                       │
+  │   your account's code: unchanged                                                           │
+  │   valid until t=1797243515                                                                 │
+  └────────────────────────────────────────────────────────────────────────────────────────────┘
+  [button] approve? -> Approve
+  [button] warnings above: approve again? -> Approve
+  PASS  Hegota device still signs the honest migration on a fresh head
+  (device 0x9CBD…1498 tip now 8)
+
+== result: 13 PASS, 0 FAIL ==
