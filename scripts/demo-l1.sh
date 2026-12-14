@@ -8,6 +8,9 @@
 #                                       # device rotates its anchor during the run
 #   QUICK=1 scripts/demo-l1.sh          # one finality wait
 #   KEEP=1 ...                          # keep the enclave afterwards
+#   XOUS=1 PRESET=minimal ...           # sign (and rotate) on the Xous device: the five
+#                                       # Witness processes in hosted mode, then a power
+#                                       # cycle shows the rotated anchor was persisted
 #
 # The faucet key is a throwaway devnet key generated into $WORK (never in git).
 set -euo pipefail
@@ -23,6 +26,40 @@ KLOG="$WORK/kurtosis-$PRESET.log"
 
 (cd contracts && forge build -q)
 cargo build -q --release -p witness-host --bin witness-l1
+L1BIN="$CARGO_TARGET_DIR/release/witness-l1"
+# Before anything starts, so a failure at any step stops Xous and the enclave.
+XOUS_PID=
+cleanup() {
+  [[ -n $XOUS_PID ]] && kill -- -"$XOUS_PID" 2>/dev/null || true
+  [[ -n ${KEEP:-} ]] || kurtosis enclave rm -f "$ENCLAVE" >/dev/null 2>&1 || true
+}
+trap cleanup EXIT
+DEVICE_ARGS=()
+if [[ -n ${XOUS:-} ]]; then
+  XBIN="${XOUS_CORE:-$HOME/xous-core}/target/release"
+  WBIN="${WITNESS_XOUS_TARGET:-$HOME/.witness-xous-target}/release"
+  for b in xous-kernel xous-log xous-names xous-ticktimer; do
+    [[ -x $XBIN/$b ]] || { echo "$XBIN/$b missing: build xous-core in hosted mode first"; exit 1; }
+  done
+  (cd xous && CARGO_TARGET_DIR="${WITNESS_XOUS_TARGET:-$HOME/.witness-xous-target}" cargo build -q --release)
+  XWORK="$WORK/xous"; rm -rf "$XWORK"; mkdir -p "$XWORK"
+  export WITNESS_STATE="$XWORK/state" WITNESS_USB_ADDR=127.0.0.1:7720 WITNESS_BUTTONS_ADDR=127.0.0.1:7721
+  BOOTS=0
+  power_on() {
+    BOOTS=$((BOOTS + 1)); local log="$XWORK/xous-boot$BOOTS.log"
+    setsid python3 scripts/xous-run.py "$XWORK" "$WITNESS_STATE/signer/key" \
+      "$XBIN/xous-kernel" "$XBIN/xous-log" "$XBIN/xous-names" "$XBIN/xous-ticktimer" \
+      "$WBIN/witness-owc-emu" "$WBIN/witness-ui" "$WBIN/witness-signer" "$WBIN/witness-verify" "$WBIN/witness-usb" \
+      > "$log" 2>&1 &
+    XOUS_PID=$!; disown "$XOUS_PID"
+    for _ in $(seq 200); do grep -q "usb-io up" "$log" && return 0; sleep 0.1; done
+    echo "Xous did not come up (see $log)"; exit 1
+  }
+  power_off() { [[ -n $XOUS_PID ]] && kill -- -"$XOUS_PID" 2>/dev/null || true; XOUS_PID=; sleep 0.5; }
+  echo "== booting Xous (hosted mode): witness-{owc-emu,ui,signer,verify,usb}; logs in $XWORK =="
+  power_on
+  DEVICE_ARGS=(--device "tcp://$WITNESS_USB_ADDR" --buttons "$WITNESS_BUTTONS_ADDR")
+fi
 
 if [[ ! -s $WORK/faucet.json ]]; then
   cast wallet new --json > "$WORK/faucet.json"
@@ -34,10 +71,22 @@ if ! kurtosis enclave inspect "$ENCLAVE" >/dev/null 2>&1; then
   echo "== starting the devnet (enclave $ENCLAVE, $PRESET preset); log in $KLOG =="
   kurtosis run --enclave "$ENCLAVE" "$PKG" --args-file "$WORK/args.yaml" > "$KLOG" 2>&1 < /dev/null
 fi
-[[ -n ${KEEP:-} ]] || trap 'kurtosis enclave rm -f "$ENCLAVE" >/dev/null 2>&1 || true' EXIT
 EL="http://$(kurtosis port print "$ENCLAVE" el-1-geth-lodestar rpc | sed 's#^http://##')"
 CL="$(kurtosis port print "$ENCLAVE" cl-1-lodestar-geth http)"
 echo "  EL $EL   CL $CL"
 
-"$CARGO_TARGET_DIR/release/witness-l1" --el "$EL" --cl "$CL" --faucet-key-file "$WORK/faucet.json" \
+"$L1BIN" "${DEVICE_ARGS[@]}" --el "$EL" --cl "$CL" --faucet-key-file "$WORK/faucet.json" \
   --out contracts/out $([[ $PRESET == minimal ]] && echo --min-period 1) --prefix "$([[ $PRESET == mainnet ]] && echo l1- || echo "l1-$PRESET-")"   ${QUICK:+--quick} ${WITNESS_CAPTURE:+--capture "$WITNESS_CAPTURE"}
+
+if [[ -n ${XOUS:-} ]]; then
+  echo
+  echo "== Xous: power cycle; the rotated L1 anchor must survive (signer/config.json) =="
+  before=$("$L1BIN" --hello "${DEVICE_ARGS[@]}" | tail -1)
+  power_off; power_on
+  after=$("$L1BIN" --hello "${DEVICE_ARGS[@]}" | tail -1)
+  echo "  before: $before"; echo "  after:  $after"
+  [[ $before == "$after" ]] || { echo "  FAIL  device state changed across a power cycle"; exit 1; }
+  echo "  PASS  same key, tip and sync-committee period after a power cycle"
+  echo "  witness-signer log (rotations it checked):"
+  grep -h "rotated L1 anchor\|REFUSED rotation" "$XWORK"/xous-boot*.log | sed -E 's/ \(witness-[a-z-]+\/src\/main.rs:[0-9]+\)$//; s/^/    [xous] /'
+fi

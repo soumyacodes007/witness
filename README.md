@@ -80,7 +80,7 @@ Each request takes 70–270 ms on the device side (x86-64 hosted mode, including
 Bundles are 3–58 KiB as JSON and 10–30 KiB as postcard frames.
 
 **Tests:**
-- `cargo test --workspace`: 36 tests.
+- `cargo test --workspace`: 37 tests.
   - real-fixture proof tests: every flipped byte of every proof node is refused, and
     so is every removed account, slot or code
   - the split device behaves the same as the single-process device, byte for byte
@@ -106,6 +106,7 @@ Three more scripts, each asserting every line (logs in `notes/evidence/`):
 | --- | --- | --- |
 | **S2 L1 headers** | `scripts/demo-l1.sh`: a Kurtosis devnet (geth + lodestar, mainnet preset, 512-member sync committee). The device is provisioned with a checkpoint and verifies the **BLS sync-committee signature**, the finality branch and the execution branch; there is no oracle key | **14 PASS**: a delegation and a 1 ETH send signed on L1-proven state (differential matches). Refused `BadHeader`: a flipped signature bit, 300/512 signers, a lying state root, a moved attested slot, an unfinalized block, an oracle-only head. An old genuine finality update is refused `StaleHeader` |
 | **S2 rotation** | `PRESET=minimal scripts/demo-l1.sh`: 32-member committee, a new one every 64 slots | **19 PASS**: the device **rotates to the next committee** on a finalized `LightClientUpdate`. Before that, it refuses a next-period head and three forged updates. Afterwards it signs under the new committee and refuses heads from the old one |
+| **S2 rotation on Xous** | `XOUS=1 PRESET=minimal scripts/demo-l1.sh`: the same run, signed by the five Xous processes; rotation is the v2 frame message `RotateL1` | **20 PASS + 1**: `witness-signer` refuses the three forged updates and rotates on the real one, then reports the same anchor the host derived. After a power cycle it holds the same key, tip and committee (`config.json` persisted) |
 | **S4 Hegotá** | `scripts/demo-hegota.sh`: the device's EVM runs EIP-7851 `SETSELFDELEGATE` (0xA7, draft), so "your ECDSA key is disabled **forever**" is a simulated effect. The user's leanSig key comes from a LeanKey device | **13 PASS**: migrating into the pinned PQ account with *your* leanSig key gets a PERMANENT warning and a double confirm. Refused `PermanentLockout`: someone else's PQ key, another delegate, an empty delegate. Refused `UnknownDelegatecall`: an unpinned migrator |
 | **S1 RV32IMAC** | `scripts/bench-rv32.sh`: `witness-core` `no_std` on the Baochip-1x ISA, QEMU `-icount` (exact instruction counts) | L0 pipeline 15–26 M instructions (≈ 45–150 ms at 350 MHz). The L1 BLS check is 164–189 M (≈ 0.5–1.1 s; the pairing dominates). Heap ≤ 379 KiB, stack 36 KiB. The rv32 analysis is byte-identical to x86 on all 9 fixtures |
 | **S5 spec** | [`docs/proof-bundle.md`](docs/proof-bundle.md) | format, verification order, fail-closed rules, test vectors |
@@ -176,6 +177,7 @@ scripts/demo-witness.sh          # full demo, device in-process: 26 PASS
 scripts/demo-witness-xous.sh     # same demo through the Xous processes + RAM scan + power cycle
 scripts/demo-hegota.sh           # S4: EIP-7851 on the device (needs LeanKey's sim + bridge)
 scripts/demo-l1.sh               # S2: sync-committee light client on Kurtosis (~15 min)
+XOUS=1 PRESET=minimal scripts/demo-l1.sh   # S2 on the Xous device, with a committee rotation
 scripts/bench-rv32.sh            # S1: RV32IMAC instruction counts under QEMU (Docker)
 cargo test --workspace && (cd contracts && forge test)
 ```
@@ -220,9 +222,11 @@ account's code and the Safe's configuration.
 - **Header trust.** The main demo runs at L0: one pinned header-oracle key, and an
   oracle that signs a false header defeats the proofs. L1 (S2) replaces it with the
   sync committee (2/3 of 512 BLS keys), the same assumption as any Ethereum light
-  client. The in-process device rotates committees itself. The Xous frame protocol
-  has no rotation message yet, so a Xous L1 device must be re-provisioned each sync
-  period (~27 h on mainnet).
+  client. The device rotates committees itself, in-process and on Xous (frame
+  protocol v2, `RotateL1`): the keyless verify process forwards the update and
+  `witness-signer` checks and persists it. A device offline for more than one period
+  (~27 h on mainnet) catches up one update per period, as long as the host can still
+  fetch them.
 - **Hegotá is draft.** EIP-7851 runs only in the device's EVM. No client executes
   0xA7, so the migration is signed but not broadcast. EIP-8141 frame transactions are
   not executed. The leanSig key is a production-size one (LeanKey `lean32`: the

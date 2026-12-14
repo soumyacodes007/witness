@@ -1,0 +1,135 @@
+== booting Xous (hosted mode): witness-{owc-emu,ui,signer,verify,usb}; logs in /home/soumy/.witness-work/l1/xous ==
+== starting the devnet (enclave witness-l1-minimal, minimal preset); log in /home/soumy/.witness-work/l1/kurtosis-minimal.log ==
+  EL http://127.0.0.1:44633   CL http://127.0.0.1:44637
+== provisioning: pin a checkpoint, verify the light-client bootstrap ==
+  waiting for a finalized checkpoint after genesis, in period >= 1 (finalized slot 0)...
+  waiting for a finalized checkpoint after genesis, in period >= 1 (finalized slot 0)...
+  waiting for a finalized checkpoint after genesis, in period >= 1 (finalized slot 24)...
+  waiting for a finalized checkpoint after genesis, in period >= 1 (finalized slot 48)...
+  checkpoint 0x2fa6c5c6c69589eea500742f659b126ebc9b911696d4c05588b38ffb91433cbb (slot 64) pinned by the user
+  genesis_validators_root 0xe2e65e480e5d342757fc0060b9141d86db9693b5ce5dd82943d6e039a4e35882
+  sync committee period 1: 32 keys decompressed + subgroup-checked in 6 ms
+  PASS  bootstrap accepted: 32-key sync committee proven in the checkpoint state
+  PASS  bootstrap with one swapped committee key REFUSED (not in the checkpoint state)
+
+== setup: deploy the lock contracts from the faucet ==
+  WitnessAssert 0x9e9B6aaEa3834A41F30C6F3d1852067fEE7cE783
+  WitnessAccount 0x47b8301A31244f551eB7D4F883ea96db3Cd7aA71
+  connecting to the device: frames on tcp://127.0.0.1:7720, button box on 127.0.0.1:7721
+  ┌────────────────────────────────────────────────────────────────────────────────────────────┐
+  │ DEVICE (xous witness-ui): PROVISION this device?                                           │
+  │ chain id        3151908                                                                    │
+  │ header oracle   0x0000000000000000000000000000000000000000                                 │
+  │ WitnessAccount  0x47b8301A31244f551eB7D4F883ea96db3Cd7aA71                                 │
+  │ WitnessAssert   0x9e9B6aaEa3834A41F30C6F3d1852067fEE7cE783                                 │
+  │ MultiSend       0x0000000000000000000000000000000000000000                                 │
+  │ slippage 0 bps, lock deadline 3600 s                                                       │
+  │ This cannot be changed later without wiping the device.                                    │
+  └────────────────────────────────────────────────────────────────────────────────────────────┘
+  [button box] provision? -> Approve
+  provisioned over the frame protocol (L1 anchor, period 1), confirmed on the device
+  device 0x9dc6eD5BA0c12685980e4FE674A380ef0Fb39b22 funded with 10 ETH in block 82
+
+== waiting for that block to be FINALIZED (the device only accepts finalized L1 heads) ==
+  finalized execution block 87 after 66 s
+
+== device: delegate to WitnessAccount, on an L1-verified bundle ==
+  PASS  L1 bundle verified (sync committee + finality + execution branches + MPT) in 4 ms on the host
+  ┌────────────────────────────────────────────────────────────────────────────────────────────┐
+  │ DEVICE (xous witness-ui): DELEGATE your account to 0x47b8…aA71 (chain 3151908)             │
+  │ block 87 (verified, L1: finalized, signed by 32/32 of the sync committee)                  │
+  │ WHAT HAPPENS (simulated on proven state):                                                  │
+  │   your account will run the code of 0x47b8…aA71                                            │
+  └────────────────────────────────────────────────────────────────────────────────────────────┘
+  [button box] approve? -> Approve
+  PASS  delegation signed by the device, mined
+  PASS  differential: simulated on L1-proven state = on-chain
+
+== ATTACKS on the header anchor (each sends the same delegation request) ==
+  ┌────────────────────────────────────────────────────────────────────────────────────────────┐
+  │ DEVICE (xous witness-ui): REFUSED                                                          │
+  │ BadHeader: sync committee signature does not verify                                        │
+  └────────────────────────────────────────────────────────────────────────────────────────────┘
+  PASS  forged sync-committee signature (one bit flipped): REFUSED (sync committee signature does not verify)
+  ┌────────────────────────────────────────────────────────────────────────────────────────────┐
+  │ DEVICE (xous witness-ui): REFUSED                                                          │
+  │ BadHeader: only 18/32 of the sync committee signed (need 2/3)                              │
+  └────────────────────────────────────────────────────────────────────────────────────────────┘
+  PASS  only 18 of 32 members signed: REFUSED (only 18/32 of the sync committee signed (need 2/3))
+  ┌────────────────────────────────────────────────────────────────────────────────────────────┐
+  │ DEVICE (xous witness-ui): REFUSED                                                          │
+  │ BadHeader: execution payload not in beacon block at slot 88                                │
+  └────────────────────────────────────────────────────────────────────────────────────────────┘
+  PASS  host lies about the finalized state root: REFUSED (execution payload not in beacon block at slot 88)
+  ┌────────────────────────────────────────────────────────────────────────────────────────────┐
+  │ DEVICE (xous witness-ui): REFUSED                                                          │
+  │ BadHeader: slots out of order                                                              │
+  └────────────────────────────────────────────────────────────────────────────────────────────┘
+  PASS  host claims a newer attested beacon header: REFUSED (slots out of order)
+  ┌────────────────────────────────────────────────────────────────────────────────────────────┐
+  │ DEVICE (xous witness-ui): REFUSED                                                          │
+  │ BadHeader: header 0xc57a5dddc62b71e75cf0f313502522867576edda4c124e9924c5e255cb46a333 is no │
+  │     t the finalized block 0xd2fe9edcf73c8a61542c77aeccb0b4aa4451db6d193b76822b75cfacfaa7d3 │
+  │     67 the sync committee signed                                                           │
+  └────────────────────────────────────────────────────────────────────────────────────────────┘
+  PASS  unfinalized latest block passed off under a valid finality proof: REFUSED (header 0xc57a5dddc62b71e75cf0f313502522867576edda4c124e9924c5e255cb46a333 is not the finalized block 0xd2fe9edcf73c8a61542c77aeccb0b4aa4451db6d193b76822b75cfacfaa7d367 the sync committee signed)
+  ┌────────────────────────────────────────────────────────────────────────────────────────────┐
+  │ DEVICE (xous witness-ui): REFUSED                                                          │
+  │ BadHeader: this device accepts only sync-committee (L1) headers; no L1 proof given         │
+  └────────────────────────────────────────────────────────────────────────────────────────────┘
+  PASS  L0-style head (oracle signature, no L1 proof): REFUSED (this device accepts only sync-committee (L1) headers; no L1 proof given)
+
+== waiting for the delegation to finalize, then an honest ETH send ==
+  finalized execution block 111 after 69 s
+
+== ROTATION: the chain is in sync-committee period 2, the device holds 1 ==
+  ┌────────────────────────────────────────────────────────────────────────────────────────────┐
+  │ DEVICE (xous witness-ui): REFUSED                                                          │
+  │ BadHeader: signature from sync-committee period 2, device holds period 1 (needs the next c │
+  │     ommittee)                                                                              │
+  └────────────────────────────────────────────────────────────────────────────────────────────┘
+  PASS  before rotating: a head signed by the period-2 committee is REFUSED
+  PASS  forged rotation (one next-committee key swapped): REFUSED (next sync committee not in the attested state)
+  PASS  forged rotation (signature bit flipped): REFUSED (sync committee signature does not verify)
+  PASS  forged rotation (under 2/3 participation): REFUSED (only 18/32 of the sync committee signed (need 2/3))
+  ┌────────────────────────────────────────────────────────────────────────────────────────────┐
+  │ DEVICE (xous witness-ui): SYNC COMMITTEE ROTATED                                           │
+  │ period 1 -> 2: 32 keys, checked on this device                                             │
+  └────────────────────────────────────────────────────────────────────────────────────────────┘
+  PASS  device reports its anchor: period 2, 32 keys, same committee the host derived
+  PASS  device ROTATED to period 2: next committee proven in a header finalized in period 1, signed by 32/32 of the old committee
+  ┌────────────────────────────────────────────────────────────────────────────────────────────┐
+  │ DEVICE (xous witness-ui): SIGN from your account -> 0xf1f1…f1F1                            │
+  │ block 111 (verified, L1: finalized, signed by 32/32 of the sync committee)                 │
+  │ WHAT HAPPENS (simulated on proven state):                                                  │
+  │   ETH -1.000000 ETH                                                                        │
+  │ LOCKED ON-CHAIN (reverts if broken):                                                       │
+  │   ETH: you lose at most 1.000000 ETH                                                       │
+  │   your account's code: unchanged                                                           │
+  │   valid until t=1797258551                                                                 │
+  └────────────────────────────────────────────────────────────────────────────────────────────┘
+  [button box] approve? -> Approve
+  PASS  1 ETH sent through the lock, on an L1-anchored view
+  PASS  differential: simulated = on-chain
+
+== ATTACK: replay an older, genuine finality update ==
+  ┌────────────────────────────────────────────────────────────────────────────────────────────┐
+  │ DEVICE (xous witness-ui): REFUSED                                                          │
+  │ BadHeader: signature from sync-committee period 1, device holds period 2 (needs the next c │
+  │     ommittee)                                                                              │
+  └────────────────────────────────────────────────────────────────────────────────────────────┘
+  PASS  genuine but old L1 head REFUSED: signed by a past committee (device rotated)
+  device rotated its sync committee 1 time(s) during this run
+
+== RESULT: 20 PASS, 0 FAIL ==
+
+== Xous: power cycle; the rotated L1 anchor must survive (signer/config.json) ==
+  before: device 0x9dc6eD5BA0c12685980e4FE674A380ef0Fb39b22 tip 111 l1-period 2 committee 0x6c85cd3964331a365f095f0db96d6a428f1f06d26b809c4806381849b1547065
+  after:  device 0x9dc6eD5BA0c12685980e4FE674A380ef0Fb39b22 tip 111 l1-period 2 committee 0x6c85cd3964331a365f095f0db96d6a428f1f06d26b809c4806381849b1547065
+  PASS  same key, tip and sync-committee period after a power cycle
+  witness-signer log (rotations it checked):
+    [xous] INFO:witness_signer: REFUSED rotation: BadHeader: next sync committee not in the attested state
+    [xous] INFO:witness_signer: REFUSED rotation: BadHeader: sync committee signature does not verify
+    [xous] INFO:witness_signer: REFUSED rotation: BadHeader: only 18/32 of the sync committee signed (need 2/3)
+    [xous] INFO:witness_signer: rotated L1 anchor: period 1 -> 2
+exit=0

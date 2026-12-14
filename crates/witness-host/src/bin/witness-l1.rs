@@ -9,11 +9,15 @@
 //!
 //! witness-l1 --el URL --cl URL --faucet-key-file FILE [--out contracts/out]
 //!            [--capture DIR] [--prefix l1-] [--spec osaka|prague] [--min-period N] [--quick]
+//!            [--device local | tcp://127.0.0.1:7720 --buttons 127.0.0.1:7721]
+//! witness-l1 --hello --device tcp://... --buttons ...   (print address, tip, L1 period)
 //!
 //! When the chain moves into a new sync-committee period (every ~3 minutes on a
 //! minimal-preset devnet), the host fetches the `LightClientUpdate` for the device's
 //! period and the device rotates its anchor, checking the update itself. Forged
-//! updates are tried first and must be refused.
+//! updates are tried first and must be refused. On the Xous device the update goes
+//! through the keyless verify process unchecked and is verified and persisted by
+//! witness-signer.
 //!
 //! Devnet only. The faucet key is generated at runtime and never committed.
 
@@ -158,6 +162,16 @@ impl L1World {
                     let mut c = self.cfg.borrow_mut();
                     let next = lightclient::rotate(c.l1.as_ref().unwrap(), &u).map_err(|e| anyhow!("host mirror: {e}"))?;
                     c.l1 = Some(next);
+                    if dev.is_remote() {
+                        // The device reports the anchor it now holds: it must be the one
+                        // the host derived independently.
+                        let held = dev.config()?.and_then(|c| c.l1);
+                        t.check(held.as_ref() == c.l1.as_ref(), &format!(
+                            "device reports its anchor: period {}, {} keys, same committee the host derived",
+                            held.as_ref().map_or(0, |a| a.period),
+                            held.as_ref().map_or(0, |a| a.committee.len())
+                        ));
+                    }
                     self.rotations.set(self.rotations.get() + 1);
                     t.check(p == dp + 1, &format!(
                         "device ROTATED to period {p}: next committee proven in a header finalized in period {dp}, signed by {}/{} of the old committee",
@@ -189,7 +203,27 @@ impl L1World {
     }
 }
 
+fn connect() -> Result<Device> {
+    let link = arg("--device", "tcp://127.0.0.1:7720");
+    let buttons = arg("--buttons", "127.0.0.1:7721");
+    println!("  connecting to the device: frames on {link}, button box on {buttons}");
+    Device::connect(link.trim_start_matches("tcp://"), &buttons)
+}
+
 fn main() -> Result<()> {
+    if std::env::args().any(|a| a == "--hello") {
+        let mut d = connect()?;
+        let cfg = d.config()?;
+        let a = cfg.as_ref().and_then(|c| c.l1.as_ref());
+        println!(
+            "device {} tip {} l1-period {} committee {}",
+            d.address(),
+            d.tip()?,
+            a.map_or("-".into(), |a| a.period.to_string()),
+            a.map_or("-".into(), |a| a.committee_root.to_string())
+        );
+        return Ok(());
+    }
     let el = arg("--el", "http://127.0.0.1:8545");
     let cl = arg("--cl", "http://127.0.0.1:4000");
     let ch = Chain::new(&el, arg("--out", "contracts/out"));
@@ -290,7 +324,15 @@ fn main() -> Result<()> {
             _ => EvmSpec::Osaka,
         },
     };
-    let mut dev = Device::local(cfg.clone())?;
+    let mut dev = match arg("--device", "local").as_str() {
+        "local" => Device::local(cfg.clone())?,
+        _ => {
+            let mut d = connect()?;
+            d.provision(&cfg)?;
+            println!("  provisioned over the frame protocol (L1 anchor, period {}), confirmed on the device", cfg.l1.as_ref().unwrap().period);
+            d
+        }
+    };
     let dv = dev.address();
     let friend = Address::repeat_byte(0xF1);
     let r = ch.send_raw(&faucet.sign_1559(chain_id, fnonce, dv, U256::from(10u128.pow(19)), Bytes::new(), 21_000, &fees)?)?;

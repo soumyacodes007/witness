@@ -94,7 +94,8 @@ A box is ticked only with evidence: a command, and what it printed.
   - It searches every process for the 32-byte key, both big-endian and byte-reversed.
   - The signer must contain it (positive control: it matched big-endian). Every other
     process must not.
-- [x] `cargo test -p witness-proto`: 6 passed.
+- [x] `cargo test -p witness-proto`: 7 passed (v2 added
+  `rotation_crosses_frames_and_ipc_and_the_signer_checks_it`, below).
   - `split_device_matches_single_process_device_byte_for_byte`: all 4 fixtures, through
     a real IPC buffer; outcome, screens and button prompts are identical
   - `signer_refuses_a_plan_the_verify_process_made_up`: a forged calldata or Safe `to`
@@ -210,12 +211,41 @@ A box is ticked only with evidence: a command, and what it printed.
   - Lodestar's stored update for the **genesis period** predates finality, so a device
     anchored in period 0 cannot rotate. The device does not relax its rule; the demo
     bootstraps in period 1 (`--min-period 1`).
-  - Rotation runs on the in-process device. The Xous frame protocol (v1) has no
-    rotation message yet, so a Xous device must be re-provisioned each period.
+  - (Fixed 2026-12-14) Rotation used to be in-process only; see "Rotation on Xous"
+    below.
   - The mainnet-preset fixtures were captured before `spec` existed and default to
     Prague in their config. The Osaka test re-runs them under Osaka and they pass.
   - The light client trusts 2/3 of the sync committee, the same as every Ethereum
     light client.
+
+- [x] **Rotation on Xous** (frame protocol **v2**):
+  - `Request::RotateL1 { update }` → `Response::Rotated(Ok(period) | Err(refusal))`;
+    `PROTOCOL_VERSION` 1 → 2, so a v1 peer's frames are rejected (`Version`), not
+    misparsed.
+  - `witness-verify` (no key) forwards `SignerReq::RotateL1` **unchecked**: a
+    compromised verify process cannot install a committee. `witness-signer` runs
+    `lightclient::rotate`, writes `config.json` to a temp file and renames it before
+    answering (and rolls back in memory if the write fails), then shows
+    "SYNC COMMITTEE ROTATED". No button press: a valid update needs no user
+    judgment, and an invalid one changes nothing.
+  - `witness-l1 --device tcp://… --buttons …` drives the whole L1 run against Xous;
+    `witness-l1 --hello` prints address, tip, L1 period and committee root.
+  - `XOUS=1 PRESET=minimal scripts/demo-l1.sh`: **20 PASS, 0 FAIL**, then the power
+    cycle **PASS**. Log: `notes/evidence/l1-xous-rotation-demo.log`.
+    - The witness-signer log shows three `REFUSED rotation` lines (swapped next key,
+      flipped signature, 18/32) and `rotated L1 anchor: period 1 -> 2`.
+    - After rotating, the device reports anchor period 2, 32 keys, equal to the
+      host's independently derived anchor.
+    - Before and after the power cycle: same device, tip 111, period 2, committee
+      root `0x6c85…7065`.
+  - Test `rotation_crosses_frames_and_ipc_and_the_signer_checks_it`: the real
+    rotation fixture through a frame and a 256 KiB IPC page; a forged update leaves
+    the anchor alone; a v1 frame is rejected.
+  - The first attempt failed: on a fresh enclave, finality stayed at slot 0 for 20
+    minutes, and a retry hung in `kurtosis run` before any service started.
+    `kurtosis engine restart` fixed it (the same fix as before). That run also showed
+    the script set its cleanup trap too late, which leaked a Xous instance; the trap
+    is now set before Xous boots.
 
 ### S3 real Dabao + OLED + buttons: not done (no hardware)
 - No Dabao is connected. On 2026-12-14 the USB devices were the webcam and the
@@ -322,3 +352,9 @@ A box is ticked only with evidence: a command, and what it printed.
     - the Osaka EVM spec
   - Fixed a doubled fixture prefix and a size-specific tamper test.
   - `cargo test --workspace`: 36 passed.
+- 2026-12-14 (night):
+  - Rotation on the Xous device: frame protocol v2 (`RotateL1`); the signer checks and
+    persists it. `XOUS=1 PRESET=minimal scripts/demo-l1.sh`: 20 PASS + power cycle.
+  - Hegota demo now uses a production-size leanSig key (LeanKey `lean32`, EIP-8310
+    params): 13 PASS, keygen 47 s.
+  - `cargo test --workspace`: 37 passed.
