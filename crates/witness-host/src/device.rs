@@ -166,13 +166,26 @@ impl Device {
         }
     }
 
+    /// The device's current configuration (its L1 anchor moves with each rotation).
+    pub fn config(&mut self) -> Result<Option<witness_core::policy::DeviceConfig>> {
+        match self {
+            Device::Local(s) => Ok(Some(s.cfg.clone())),
+            Device::Remote(r) => match r.call(Request::Hello)? {
+                Response::Info { cfg, .. } => Ok(cfg),
+                other => bail!("unexpected hello reply {other:?}"),
+            },
+        }
+    }
+
     /// Move the device's L1 anchor to the next sync-committee period. The device checks
-    /// the update itself. In-process device only: the Xous frame protocol has no
-    /// rotation message yet.
+    /// the update itself (on Xous: in witness-signer, not in the keyless verify process).
     pub fn rotate_l1(&mut self, u: &witness_core::lightclient::CommitteeUpdate) -> Result<Result<u64, witness_core::refusal::Refusal>> {
         match self {
             Device::Local(s) => Ok(s.rotate_l1(u)),
-            Device::Remote(_) => bail!("L1 committee rotation is not in the v1 frame protocol"),
+            Device::Remote(r) => match r.call(Request::RotateL1 { update: Box::new(u.clone()) })? {
+                Response::Rotated(res) => Ok(res),
+                other => bail!("device error: {other:?}"),
+            },
         }
     }
 

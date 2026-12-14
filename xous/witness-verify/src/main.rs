@@ -52,6 +52,7 @@ fn to_response(r: SignerResp) -> Response {
         SignerResp::Provisioned => Response::Provisioned,
         SignerResp::Outcome(o) => Response::Outcome(o),
         SignerResp::Error(e) => Response::Error(e),
+        SignerResp::Rotated(r) => Response::Rotated(r),
     }
 }
 
@@ -59,6 +60,8 @@ fn handle(signer: &mut SignerLink, req: Request) -> Response {
     let r = match req {
         Request::Hello => signer.call(&SignerReq::Info),
         Request::Provision { cfg } => signer.call(&SignerReq::Provision(cfg)),
+        // Not checked here: the signer checks it, so this process cannot install a committee.
+        Request::RotateL1 { update } => signer.call(&SignerReq::RotateL1(update)),
         Request::Sign { bundle, intent } => {
             let (address, tip, cfg) = match signer.call(&SignerReq::Info) {
                 Ok(SignerResp::Info { address, tip, cfg: Some(cfg) }) => (address, tip, cfg),

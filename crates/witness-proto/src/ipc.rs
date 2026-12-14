@@ -5,6 +5,7 @@ use alloy_primitives::Address;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use witness_core::bundle::Intent;
 use witness_core::device::SignOutcome;
+use witness_core::lightclient::CommitteeUpdate;
 use witness_core::policy::DeviceConfig;
 use witness_core::refusal::Refusal;
 use witness_core::screen::Screen;
@@ -18,6 +19,9 @@ pub enum SignerReq {
     /// The verify process's result for one request: either the analysis or why it
     /// refused. The signer shows either one on the screen.
     Decide { verified: Result<Box<VerifiedWire>, Refusal>, intent: Intent },
+    /// Forwarded as received: the signer verifies it, not the verify process, so a
+    /// compromised verify process cannot install a committee.
+    RotateL1(Box<CommitteeUpdate>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -26,6 +30,7 @@ pub enum SignerResp {
     Provisioned,
     Outcome(SignOutcome),
     Error(String),
+    Rotated(Result<u64, Refusal>),
 }
 
 /// witness-signer → witness-ui.

@@ -185,3 +185,41 @@ fn ipc_buffers_are_bounds_checked() {
     let big = SignerReq::Decide { verified: Err(witness_core::Refusal::new(RefusalCode::Malformed, "x".repeat(5000))), intent: f.intent };
     assert_eq!(ipc::put(&mut page, &big), Err(BufError::TooLarge));
 }
+
+#[derive(Deserialize)]
+struct RotationFixture {
+    cfg: DeviceConfig,
+    update: witness_core::lightclient::CommitteeUpdate,
+}
+
+/// v2: the sync-committee rotation crosses the frame link and the verify→signer IPC
+/// buffer unchanged, and only the signer's own check decides whether the anchor moves.
+#[test]
+fn rotation_crosses_frames_and_ipc_and_the_signer_checks_it() {
+    let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/l1-minimal-rotation.json");
+    let f: RotationFixture = serde_json::from_slice(&std::fs::read(p).unwrap()).unwrap();
+    let from = f.cfg.l1.as_ref().unwrap().period;
+
+    let mut fr = encode_frame(&Envelope::new(7, Request::RotateL1 { update: Box::new(f.update.clone()) }));
+    assert!(fr.len() < MAX_FRAME / 4, "{} bytes", fr.len());
+    fr.pop(); // the 0x00 delimiter
+    let Request::RotateL1 { update } = decode_frame::<Request>(&fr).unwrap().body else { panic!("not a rotation") };
+    // A v1 device must reject the frame, not misparse it.
+    let mut old = encode_frame(&Envelope { version: 1, id: 7, body: Request::RotateL1 { update: update.clone() } });
+    old.pop();
+    assert!(matches!(decode_frame::<Request>(&old), Err(FrameError::Version(1))));
+
+    let key = PrivateKeySigner::random();
+    let mut page = vec![0u8; 64 * 4096];
+    let mut forged = update.clone();
+    forged.next_pubkeys.swap(0, 1);
+    for (u, ok) in [(forged, false), (update, true)] {
+        ipc::put(&mut page, &SignerReq::RotateL1(u)).unwrap();
+        let SignerReq::RotateL1(u) = ipc::get(&page).unwrap() else { panic!("not a rotation") };
+        let mut s = signer(&f.cfg, &key);
+        let r = s.rotate_l1(&u);
+        assert_eq!(r.is_ok(), ok, "{r:?}");
+        let now = s.cfg.l1.as_ref().unwrap().period;
+        assert_eq!(now, if ok { from + 1 } else { from }, "a refused update must leave the anchor alone");
+    }
+}

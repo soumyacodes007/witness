@@ -168,6 +168,36 @@ impl State {
                 self.provisioned = true;
                 SignerResp::Provisioned
             }
+            SignerReq::RotateL1(update) => {
+                if !self.provisioned {
+                    return SignerResp::Error("device not provisioned".into());
+                }
+                let before = self.signer.cfg.clone();
+                let from = before.l1.as_ref().map(|a| a.period);
+                match self.signer.rotate_l1(&update) {
+                    Ok(p) => {
+                        // Persist before acknowledging: write a temp file, then rename.
+                        let tmp = self.cfg_path.with_extension("json.new");
+                        let saved = std::fs::write(&tmp, serde_json::to_vec_pretty(&self.signer.cfg).unwrap())
+                            .and_then(|_| std::fs::rename(&tmp, &self.cfg_path));
+                        if let Err(e) = saved {
+                            self.signer.cfg = before;
+                            return SignerResp::Error(format!("can't persist the rotated committee: {e}"));
+                        }
+                        let n = self.signer.cfg.l1.as_ref().map_or(0, |a| a.committee.len());
+                        self.ui.show(&Screen {
+                            title: "SYNC COMMITTEE ROTATED".into(),
+                            lines: vec![format!("period {} -> {p}: {n} keys, checked on this device", from.unwrap_or(0))],
+                        });
+                        log::info!("rotated L1 anchor: period {} -> {p}", from.unwrap_or(0));
+                        SignerResp::Rotated(Ok(p))
+                    }
+                    Err(r) => {
+                        log::info!("REFUSED rotation: {r}");
+                        SignerResp::Rotated(Err(r))
+                    }
+                }
+            }
             SignerReq::Decide { verified, intent } => {
                 if !self.provisioned {
                     return SignerResp::Error("device not provisioned".into());

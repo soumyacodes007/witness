@@ -20,4 +20,5 @@ pub use frame::{Envelope, FrameError, FrameReader, MAX_FRAME, decode_frame, enco
 pub use messages::{Request, Response};
 
 /// Bumped on any change to a message layout.
-pub const PROTOCOL_VERSION: u16 = 1;
+/// v2: adds `RotateL1` (sync-committee rotation).
+pub const PROTOCOL_VERSION: u16 = 2;

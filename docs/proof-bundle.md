@@ -31,7 +31,7 @@ The data model is serde, and it has two encodings:
 
 | Where | Encoding |
 | --- | --- |
-| Host to device (USB/serial/TCP) | **postcard**, inside a `witness-proto` frame: `COBS(postcard(Envelope) ‖ crc32_le) ‖ 0x00`. `Envelope = {version: u16 = 1, id: u32, body}`. The device reads at most 512 KiB per frame. |
+| Host to device (USB/serial/TCP) | **postcard**, inside a `witness-proto` frame: `COBS(postcard(Envelope) ‖ crc32_le) ‖ 0x00`. `Envelope = {version: u16 = 2, id: u32, body}` (v2 added `RotateL1`; a v1 peer's frames are rejected with `Version`). The device reads at most 512 KiB per frame. |
 | Fixtures, debugging | JSON. Fixed-size byte types are `0x` hex, `U256` is hex, `u64` is a number. |
 
 postcard does not describe itself, so **field order is part of the format** and is
@@ -203,8 +203,12 @@ epochs late, but reorgs cannot touch its view.
   - the next `SyncCommittee` root is at gindex 87 (55 before Electra) in the attested
     state
 
-  It never takes an unfinalized next committee. Rotation is a device API, not a v1
-  frame message.
+  It never takes an unfinalized next committee. On the wire it is the v2 frame message
+  `Request::RotateL1 { update }`, answered by `Response::Rotated(Ok(period) | Err(refusal))`.
+  On Xous the keyless `witness-verify` forwards the update unchecked; `witness-signer`
+  runs the checks and writes the new anchor to its config (temp file, then rename)
+  before it answers. No button press: like any light client, a valid update needs no
+  user judgment, and an invalid one changes nothing.
 - Gloas (ePBS) moves the execution payload out of the beacon block body. That fork
   would need a new execution gindex, which v1 does not have.
 
