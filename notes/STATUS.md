@@ -248,8 +248,12 @@ A box is ticked only with evidence: a command, and what it printed.
   key id at `keccak256("witness.pq.key")` and DELEGATECALLs a raw helper (runtime
   `0x600035a7`). The stub is `WitnessPQAccount`.
 - [x] `scripts/demo-hegota.sh`: **13 PASS, 0 FAIL**. Log: `notes/evidence/hegota-demo.log`.
-  - A LeanKey simulator provisions a leanSig key (toy8, 52-byte public key); its
-    keccak is the pinned key id.
+  - A LeanKey simulator provisions a leanSig key with **`lean32`**, the EIP-8310
+    production parameters (lifetime 2^32, dimension 46, base 8, target sum 200,
+    2^18 active epochs). Keygen took 47 s on the release simulator (52 s in a separate
+    timing run). The public key is 52 bytes, the same size as toy8's: it is the Merkle
+    root plus the public parameter. Its keccak is the pinned key id. `LK_PARAMS=toy8`
+    gives a quick run.
   - Honest migration: the effect is seen; REJECT signs nothing; a double confirm signs.
   - Refused `PermanentLockout` (×3): the attacker's key, another PQ account, the
     attacker's EOA.
@@ -270,8 +274,8 @@ A box is ticked only with evidence: a command, and what it printed.
     sent.
   - EIP-8141 frame transactions (type 0x06, APPROVE, the LEANSPHINCS verifier) are
     not executed. `WitnessPQAccount` only exposes the key id.
-  - The leanSig params are LeanKey's toy8 (52-byte key), not 8141's 36-byte
-    LEANSPHINCS key.
+  - The key is LeanKey's leanSig (`lean32`), not 8141's 36-byte LEANSPHINCS key.
+    Keygen ran on the LeanKey simulator on x86, not on a Dabao.
   - The pending-indicator gas rule is simplified (we compare with the stored code, not
     an earlier pending write in the same tx).
 

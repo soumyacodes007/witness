@@ -225,7 +225,9 @@ account's code and the Safe's configuration.
   period (~27 h on mainnet).
 - **Hegotá is draft.** EIP-7851 runs only in the device's EVM. No client executes
   0xA7, so the migration is signed but not broadcast. EIP-8141 frame transactions are
-  not executed, and the leanSig key uses LeanKey's toy parameters.
+  not executed. The leanSig key is a production-size one (LeanKey `lean32`: the
+  EIP-8310 parameters, 2^32 lifetime, 2^18 active epochs; ~50 s keygen on the
+  simulator), but it is LeanKey's leanSig, not 8141's LEANSPHINCS key.
 - **Hosted mode is process isolation, not hardware isolation.** The Xous processes run
   as Linux processes under the hosted kernel, so the RAM scan shows the *software*
   boundary. On a Dabao the same split is enforced by the MMU. We have **not** run

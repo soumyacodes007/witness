@@ -12,6 +12,7 @@
 //! next block with the Hegota opcode switched on.
 //!
 //! Usage: witness-hegota --rpc http://127.0.0.1:8545 --pq-pubkey-hex <leanSig pubkey hex>
+//!                       [--pq-params lean32]   (LeanKey parameter set, shown and recorded)
 //!                       [--device local | tcp://127.0.0.1:7720 --buttons 127.0.0.1:7721]
 
 use alloy_primitives::{Address, B256, Bytes, U256, hex, keccak256};
@@ -96,6 +97,7 @@ fn main() -> Result<()> {
         return Err(anyhow!("--pq-pubkey-hex is required (the user's leanSig public key)"));
     }
     let pq_key = keccak256(&pq_pubkey);
+    let pq_params = arg("--pq-params", "unknown");
     let accts = ch.accounts()?;
     let (deployer, attacker) = (accts[0], accts[1]);
 
@@ -112,7 +114,7 @@ fn main() -> Result<()> {
     let rogue_migrator = raw_deploy(ROGUE_MIGRATOR_INIT)?;
     t.check(ch.rpc.code(migrator)? == Bytes::from(hex::decode("600035a7")?), "migrator runtime = PUSH1 0 CALLDATALOAD SETSELFDELEGATE (0xA7)");
     println!(
-        "  WitnessAccount {wacct}\n  WitnessPQAccount {pq_account} (pinned)\n  migrator {migrator} (pinned)\n  user's leanSig pubkey ({} bytes, from LeanKey) -> key id {pq_key}",
+        "  WitnessAccount {wacct}\n  WitnessPQAccount {pq_account} (pinned)\n  migrator {migrator} (pinned)\n  user's leanSig pubkey ({} bytes, LeanKey params {pq_params}) -> key id {pq_key}",
         pq_pubkey.len()
     );
 
@@ -175,7 +177,7 @@ fn main() -> Result<()> {
     if let Some(dir) = std::env::args().position(|x| x == "--capture").and_then(|i| std::env::args().nth(i + 1)) {
         let fx = serde_json::json!({
             "label": "hegota-migrate", "cfg": cfg, "device": dv, "tip": dev.tip()?, "intent": intent, "bundle": b,
-            "pq_pubkey_hex": pk_hex.trim(),
+            "pq_pubkey_hex": pk_hex.trim(), "pq_params": pq_params,
         });
         let p = std::path::Path::new(&dir).join("hegota-migrate.json");
         std::fs::write(&p, serde_json::to_vec_pretty(&fx)?)?;

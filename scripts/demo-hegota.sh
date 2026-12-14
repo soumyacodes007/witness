@@ -11,13 +11,16 @@ export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$HOME/.witness-target}"
 PORT="${WITNESS_PORT:-8547}"
 WORK="${WITNESS_WORK:-/tmp/witness-hegota}"
 LEANKEY="${LEANKEY_DIR:-/mnt/c/Users/$USER/Desktop/dibalo-ethereum-signer}"
-LK_BIN="${LEANKEY_BIN:-$HOME/.leankey-target/debug}"
+LK_BIN="${LEANKEY_BIN:-$HOME/.leankey-target/release}"
+# lean32 = EIP-8310 production parameters (lifetime 2^32, 2^18 active epochs). Its
+# keygen takes about a minute on the release simulator; LK_PARAMS=toy8 for a quick run.
+LK_PARAMS="${LK_PARAMS:-lean32}"
 rm -rf "$WORK"; mkdir -p "$WORK"
 
 (cd contracts && forge build -q)
 cargo build -q --release -p witness-host --bin witness-hegota
 if [[ ! -x $LK_BIN/leankey-sim || ! -x $LK_BIN/leankey-bridge ]]; then
-  (cd "$LEANKEY" && CARGO_TARGET_DIR="$HOME/.leankey-target" cargo build -q -p leankey-sim -p leankey-bridge)
+  (cd "$LEANKEY" && CARGO_TARGET_DIR="$HOME/.leankey-target" cargo build -q --release -p leankey-sim -p leankey-bridge)
 fi
 
 "$LK_BIN/leankey-sim" serve --state "$WORK/lk" --tcp 127.0.0.1:7730 --block 8 >"$WORK/leankey.log" 2>&1 &
@@ -31,10 +34,14 @@ for _ in $(seq 1 100); do
   sleep 0.1
 done
 
-echo "== LeanKey device: provision a leanSig key (toy8 params), read its public key =="
-"$LK_BIN/leankey-bridge" call --device tcp:127.0.0.1:7730 provision --params toy8 >/dev/null
+echo "== LeanKey device: provision a leanSig key ($LK_PARAMS params), read its public key =="
+t0=$(date +%s)
+"$LK_BIN/leankey-bridge" call --device tcp:127.0.0.1:7730 provision --params "$LK_PARAMS" >"$WORK/provision.json"
+grep -q "\"Provisioned\"" "$WORK/provision.json" || { cat "$WORK/provision.json"; exit 1; }
+echo "  keygen on the LeanKey device: $(( $(date +%s) - t0 )) s"
+echo "  params: $(grep -A3 '"params"' "$WORK/provision.json" | tr -d ' \n')"
 PK=$("$LK_BIN/leankey-bridge" call --device tcp:127.0.0.1:7730 pubkey | sed -n 's/.*"pubkey_hex": *"\([0-9a-f]*\)".*/\1/p')
 [[ -n $PK ]] || { echo "no pubkey from LeanKey"; exit 1; }
 echo "  leanSig pubkey $PK"
 
-"$CARGO_TARGET_DIR/release/witness-hegota" --rpc "http://127.0.0.1:$PORT" --out contracts/out --pq-pubkey-hex "$PK" "$@"
+"$CARGO_TARGET_DIR/release/witness-hegota" --rpc "http://127.0.0.1:$PORT" --out contracts/out --pq-pubkey-hex "$PK" --pq-params "$LK_PARAMS" "$@"
