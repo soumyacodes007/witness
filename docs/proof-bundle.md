@@ -141,7 +141,8 @@ present, and `oracle_sig` is ignored.
 checkpoint, taken from a source they trust. The host supplies the
 `LightClientBootstrap` for `cp`. The device checks:
 - `hash_tree_root(bootstrap.header.beacon) == cp`
-- the 512 keys plus the aggregate key form a `SyncCommittee` whose root lies at gindex
+- the N keys (N = `SYNC_COMMITTEE_SIZE`: 512 on mainnet, 32 in the minimal preset)
+  plus the aggregate key form a `SyncCommittee` whose root lies at gindex
   **86** of `beacon.state_root` (Electra and later, branch length 6; gindex 54 before
   Electra)
 - the execution branch (below)
@@ -151,7 +152,7 @@ The keys are then stored uncompressed, so later loads skip decompression and the
 subgroup check.
 
 **Per request:**
-1. **Participation.** `popcount(sync_bits) * 3 >= 512 * 2`: at least 2/3 must have
+1. **Participation.** `popcount(sync_bits) * 3 >= N * 2`: at least 2/3 must have
    signed. This is stricter than the spec's minimum of 1, on purpose.
 2. **Period.** `signature_slot / SLOTS_PER_EPOCH / EPOCHS_PER_SYNC_COMMITTEE_PERIOD`
    must equal the anchor's period.
@@ -194,9 +195,16 @@ Only finalized heads are accepted. The device therefore sees the chain about two
 epochs late, but reorgs cannot touch its view.
 
 **Limits.**
-- One committee period per anchor: 8192 slots, about 27 hours on mainnet. The next
-  committee must be supplied before the period ends; that rotation is not implemented
-  in v1.
+- **Rotation.** An anchor covers one committee period: 8192 slots, about 27 hours on
+  mainnet. Before it ends, the host supplies a `CommitteeUpdate` (the beacon
+  `LightClientUpdate`). The device moves to period P+1 only if all of these hold:
+  - the update passes every check above against the current committee
+  - its attested and finalized headers are both in period P
+  - the next `SyncCommittee` root is at gindex 87 (55 before Electra) in the attested
+    state
+
+  It never takes an unfinalized next committee. Rotation is a device API, not a v1
+  frame message.
 - Gloas (ePBS) moves the execution payload out of the beacon block body. That fork
   would need a new execution gindex, which v1 does not have.
 
@@ -238,8 +246,9 @@ The device's EVM database, `ProvenDb`, answers only from the verified set:
 There is no fallback to the host.
 
 Simulation runs as block `N+1`, at `timestamp + 12`, with the head's gas limit,
-coinbase and prev_randao, at gas price 0 (so balance deltas are pure value flows) and
-spec PRAGUE.
+coinbase and prev_randao, at gas price 0 (so balance deltas are pure value flows). The
+spec is the device config's `spec`: PRAGUE by default, or OSAKA (adds the EIP-7825
+per-transaction gas cap of 2^24).
 
 **Hegota (EIP-7851, draft).** When the config has a `hegota` section, the device's EVM
 also runs `SETSELFDELEGATE` (0xA7). The write of `0xef0101 || delegate` is deferred
@@ -285,7 +294,8 @@ measured on the Baochip-1x ISA under QEMU with `-icount`, at L0:
 
 See `scripts/bench-rv32.sh`. At L1 the header check is the BLS sync-committee
 signature (one multi-Miller loop plus a final exponentiation, `bls12_381` 0.8 without
-assembly): **189 M instructions**, about 0.5–1.1 s at 350 MHz. The L0 oracle check is
+assembly): **189 M instructions** with 512 keys and 164 M with 32, about 0.5–1.1 s at
+350 MHz. The pairing dominates. The L0 oracle check is
 11.7 M. The L1 bundle fixture is 56 KiB as postcard, but most of that is the
 provisioned 512-key committee in the config; the per-request `L1Head` adds about 2 KiB.
 
@@ -317,7 +327,8 @@ only. Each holds `{label, cfg, device, tip, intent, bundle}`.
 | any single flipped byte in any proof node | `BadProof` or a decode refusal, never sign (exhaustive test) |
 | any removed account, slot or code blob | `MissingState`, `BadProof` or `CodeHashMismatch`, never sign (exhaustive test) |
 | `hegota-migrate` | verify with EIP-7851 on; one `delegation_changes` entry; PERMANENT warning; a plan. Other PQ key or PQ code → `PermanentLockout`; unpinned migrator → `UnknownDelegatecall`; 7851 off → `ExecutionFailed` |
-| `l1-*.json` (Kurtosis CL devnet) | L1 head verifies; tampered signature, bits, state root or header refused `BadHeader` |
+| `l1-*.json`, `l1-minimal-*.json` (Kurtosis CL devnet, 512 and 32 keys) | L1 head verifies, also under OSAKA; tampered signature, bits, state root, attested slot, finality branch or header refused `BadHeader` |
+| `l1-minimal-rotation.json` | `rotate` moves the anchor one period and cannot be re-applied; a swapped or short next committee, another aggregate key, a bad next branch, a bad signature, low participation or a bad finality branch are refused |
 
 **Cross-architecture vector.** For every fixture, `keccak(postcard(VerifiedWire))`
 (the verify process's complete hand-off to the signer) is identical on x86-64 and

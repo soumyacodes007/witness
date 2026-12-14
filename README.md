@@ -80,15 +80,16 @@ Each request takes 70–270 ms on the device side (x86-64 hosted mode, including
 Bundles are 3–58 KiB as JSON and 10–30 KiB as postcard frames.
 
 **Tests:**
-- `cargo test --workspace`: 33 tests.
+- `cargo test --workspace`: 36 tests.
   - real-fixture proof tests: every flipped byte of every proof node is refused, and
     so is every removed account, slot or code
   - the split device behaves the same as the single-process device, byte for byte
   - the signer refuses a plan or bounds that the verify process made up
   - framing tests
   - negative tests for the differential checker
-  - L1 fixture (real lodestar data): 7 tamper cases refused; an oracle head is
-    refused when L1 is pinned
+  - L1 fixtures (real lodestar data, 512- and 32-key committees): 7 tamper cases
+    refused; an oracle head is refused when L1 is pinned; Osaka simulation
+  - committee rotation on a real update; 7 forged variants refused
   - EIP-7851 opcode semantics: deferred write, revert discards it, static and
     non-delegated halt, write gas only on change; the Hegotá policy on a real bundle
 - `forge test`: 8 lock tests.
@@ -104,8 +105,9 @@ Three more scripts, each asserting every line (logs in `notes/evidence/`):
 | | What | Result |
 | --- | --- | --- |
 | **S2 L1 headers** | `scripts/demo-l1.sh`: a Kurtosis devnet (geth + lodestar, mainnet preset, 512-member sync committee). The device is provisioned with a checkpoint and verifies the **BLS sync-committee signature**, the finality branch and the execution branch; there is no oracle key | **14 PASS**: a delegation and a 1 ETH send signed on L1-proven state (differential matches). Refused `BadHeader`: a flipped signature bit, 300/512 signers, a lying state root, a moved attested slot, an unfinalized block, an oracle-only head. An old genuine finality update is refused `StaleHeader` |
+| **S2 rotation** | `PRESET=minimal scripts/demo-l1.sh`: 32-member committee, a new one every 64 slots | **19 PASS**: the device **rotates to the next committee** on a finalized `LightClientUpdate`. Before that, it refuses a next-period head and three forged updates. Afterwards it signs under the new committee and refuses heads from the old one |
 | **S4 Hegotá** | `scripts/demo-hegota.sh`: the device's EVM runs EIP-7851 `SETSELFDELEGATE` (0xA7, draft), so "your ECDSA key is disabled **forever**" is a simulated effect. The user's leanSig key comes from a LeanKey device | **13 PASS**: migrating into the pinned PQ account with *your* leanSig key gets a PERMANENT warning and a double confirm. Refused `PermanentLockout`: someone else's PQ key, another delegate, an empty delegate. Refused `UnknownDelegatecall`: an unpinned migrator |
-| **S1 RV32IMAC** | `scripts/bench-rv32.sh`: `witness-core` `no_std` on the Baochip-1x ISA, QEMU `-icount` (exact instruction counts) | L0 pipeline 15–26 M instructions (≈ 45–150 ms at 350 MHz). The L1 BLS check is 189 M (≈ 0.5–1.1 s). Heap ≤ 379 KiB, stack 36 KiB. The rv32 analysis is byte-identical to x86 on all 6 fixtures |
+| **S1 RV32IMAC** | `scripts/bench-rv32.sh`: `witness-core` `no_std` on the Baochip-1x ISA, QEMU `-icount` (exact instruction counts) | L0 pipeline 15–26 M instructions (≈ 45–150 ms at 350 MHz). The L1 BLS check is 164–189 M (≈ 0.5–1.1 s; the pairing dominates). Heap ≤ 379 KiB, stack 36 KiB. The rv32 analysis is byte-identical to x86 on all 9 fixtures |
 | **S5 spec** | [`docs/proof-bundle.md`](docs/proof-bundle.md) | format, verification order, fail-closed rules, test vectors |
 | S3 real Dabao | no board connected | **not done**; nothing flashed |
 
@@ -218,9 +220,9 @@ account's code and the Safe's configuration.
 - **Header trust.** The main demo runs at L0: one pinned header-oracle key, and an
   oracle that signs a false header defeats the proofs. L1 (S2) replaces it with the
   sync committee (2/3 of 512 BLS keys), the same assumption as any Ethereum light
-  client. Committee **rotation is not implemented**, so an L1 device must be
-  re-anchored each sync period (~27 h on mainnet). On the L1 devnet the EL runs Osaka
-  while the device simulates PRAGUE.
+  client. The in-process device rotates committees itself. The Xous frame protocol
+  has no rotation message yet, so a Xous L1 device must be re-provisioned each sync
+  period (~27 h on mainnet).
 - **Hegotá is draft.** EIP-7851 runs only in the device's EVM. No client executes
   0xA7, so the migration is signed but not broadcast. EIP-8141 frame transactions are
   not executed, and the leanSig key uses LeanKey's toy parameters.
@@ -245,7 +247,7 @@ account's code and the Safe's configuration.
 
 | Component | Version |
 | --- | --- |
-| EVM | revm 43, spec PRAGUE (EIP-7702, EIP-1153) |
+| EVM | revm 43, spec from the device config: PRAGUE (EIP-7702, EIP-1153) or OSAKA (EIP-7825 gas cap) |
 | Ethereum types | alloy-primitives 1, alloy-consensus/eips/signer 2.8, alloy-trie 0.9, alloy-sol-types 1.7 |
 | Safe | safe-smart-account v1.4.1 (SafeL2, SafeProxyFactory, MultiSendCallOnly) |
 | Solidity | solc 0.8.39, `evm_version = prague`, forge-std v1.18.0 |

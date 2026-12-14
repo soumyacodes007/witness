@@ -129,12 +129,15 @@ A box is ticked only with evidence: a command, and what it printed.
   bybit-safe-delegatecall       20Ki    11.7M     5.6M     18.6M      337Ki  53-106 ms         refused UnknownDelegatecall
   hegota-migrate                11Ki    11.7M     3.1M     15.7M      324Ki  45-90 ms          plan ready to sign
   l1-delegation                 56Ki   189.0M     1.3M    190.4M      154Ki  544-1088 ms       plan ready to sign
+  l1-eth-send                   63Ki   189.0M     3.6M    193.3M      376Ki  552-1105 ms       plan ready to sign
+  l1-minimal-delegation         10Ki   164.0M     1.2M    165.3M       51Ki  472-944 ms        plan ready to sign
+  l1-minimal-eth-send           17Ki   164.0M     3.6M    168.3M      337Ki  481-962 ms        plan ready to sign
   secp256k1 sign (signer): 4.0M instructions (11-23 ms)
   peak stack: 36 KiB; worst heap (decoded request + pipeline peak): 379 KiB of the Dabao's 2048 KiB SRAM
-    PASS rv32 analysis == x86 analysis (keccak of the verify->signer hand-off): all 6 fixtures
+    PASS rv32 analysis == x86 analysis (keccak of the verify->signer hand-off): all 9 fixtures
     PASS heap + stack fit in 1 MiB (half the Dabao's SRAM)
   ```
-- [x] Cross-architecture: for all 6 fixtures, `keccak(postcard(VerifiedWire))` on rv32
+- [x] Cross-architecture: for all 9 fixtures, `keccak(postcard(VerifiedWire))` on rv32
   equals x86 (`bench/rv32/data/expected-x86.txt`).
 - [x] `scripts/build-xous-rv32.sh`: the five Xous processes build for
   `riscv32imac-unknown-xous-elf`. Text sizes: usb 105K, verify 2235K, signer 517K,
@@ -142,8 +145,9 @@ A box is ticked only with evidence: a command, and what it printed.
 - Not measured: real silicon. The ms column assumes CPI 1–2 at 350 MHz; caches and
   RRAM wait states on the Dabao are unknown. The bench `.text` is 2.4 MB (revm + BLS
   + k256), against the Dabao's 4 MiB RRAM.
-- L1 cost: the BLS check is 189M instructions (0.5–1.1 s estimated). It is
-  `bls12_381` 0.8 with no assembly; a hand-tuned pairing would cut this.
+- L1 cost: the BLS check is 189M instructions with 512 keys and 164M with 32 (0.5–1.1 s
+  estimated). The pairing dominates; aggregating 480 more keys adds only ~25M. It is
+  `bls12_381` 0.8 with no assembly, so a hand-tuned pairing would cut this.
 
 ### S2 BLS light client (L1 headers): done
 - [x] `crates/witness-core/src/lightclient.rs`, `no_std`:
@@ -178,12 +182,38 @@ A box is ticked only with evidence: a command, and what it printed.
   `--syncmode=full` is now in `scripts/kurtosis-l1.yaml.in`. The node serves no
   bootstrap for genesis, so the demo waits for the first post-genesis finalized
   checkpoint.
+- [x] **Committee rotation.** `lightclient::rotate` and `Signer::rotate_l1`. The
+  device takes the next committee only from a `LightClientUpdate` that meets all of:
+  - signed by 2/3 of the current committee
+  - attested and finalized in the current period
+  - the next committee proven at gindex 87
+
+  The committee size comes from the network (512 or 32), fixed at bootstrap.
+- [x] `PRESET=minimal scripts/demo-l1.sh` (32 keys, a new committee every 64 slots):
+  **19 PASS, 0 FAIL**. Log: `notes/evidence/l1-minimal-rotation-demo.log`.
+  - Bootstrap at a period-1 checkpoint; delegation, differential and all 6 header
+    attacks.
+  - Then the chain enters period 2:
+    - a head signed by the period-2 committee is refused before rotating
+    - forged updates are refused: a swapped next key, a flipped signature, under 2/3
+    - the device rotates on the real update (finalized in period 1, 32/32 signed)
+    - a 1 ETH send under the new committee; differential matches
+    - the old head is refused as signed by a past committee
+- [x] `tests/l1.rs`: 6 passed. Two of them use the real rotation fixture:
+  - `rotation_moves_the_anchor_to_the_next_committee`: and it cannot be re-applied
+  - `forged_rotations_are_refused`: a swapped key, the aggregate key, the next
+    branch, the signature, participation, the finality branch, a short committee
+- [x] **Osaka.** `DeviceConfig.spec` (Prague | Osaka) selects the device's EVM rules,
+  including the EIP-7825 per-tx gas cap. `witness-l1` provisions Osaka, which the
+  Fulu-genesis devnet runs. Test: `l1_bundles_simulate_under_osaka_the_devnets_fork`.
 - Limits:
-  - sync-committee **period rotation** (`next_sync_committee` updates) is not
-    implemented. A device stays valid for one period (~27 h on mainnet, 256 epochs);
-    after that it must be re-anchored.
-  - The devnet's EL genesis fork is Osaka; the device simulates PRAGUE. The demo's
-    transactions do not touch Osaka changes. This is noted, not fixed.
+  - Lodestar's stored update for the **genesis period** predates finality, so a device
+    anchored in period 0 cannot rotate. The device does not relax its rule; the demo
+    bootstraps in period 1 (`--min-period 1`).
+  - Rotation runs on the in-process device. The Xous frame protocol (v1) has no
+    rotation message yet, so a Xous device must be re-provisioned each period.
+  - The mainnet-preset fixtures were captured before `spec` existed and default to
+    Prague in their config. The Osaka test re-runs them under Osaka and they pass.
   - The light client trusts 2/3 of the sync committee, the same as every Ethereum
     light client.
 
@@ -281,3 +311,10 @@ A box is ticked only with evidence: a command, and what it printed.
 
   Regression: in-process 26 PASS; Xous hosted 26 + 4 PASS; `cargo test --workspace`
   33 passed; `forge test` 8 passed.
+- 2026-12-14 (evening):
+  - Repo at github.com/soumyacodes007/witness (private).
+  - Closed two gaps:
+    - sync-committee rotation (minimal-preset devnet, 19 PASS)
+    - the Osaka EVM spec
+  - Fixed a doubled fixture prefix and a size-specific tamper test.
+  - `cargo test --workspace`: 36 passed.
