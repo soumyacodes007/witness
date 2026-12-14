@@ -6,7 +6,7 @@ use alloy_primitives::{B256, Bytes, FixedBytes, U256};
 use anyhow::{Context, Result, anyhow, bail};
 use serde_json::{Value, json};
 use witness_core::bundle::SignedHead;
-use witness_core::lightclient::{BeaconHeader, Bootstrap, ExecHeader, Fork, L1Head, LcHeader};
+use witness_core::lightclient::{BeaconHeader, Bootstrap, CommitteeUpdate, ExecHeader, Fork, L1Head, LcHeader};
 
 pub struct Beacon {
     pub url: String,
@@ -72,6 +72,18 @@ pub struct NetworkInfo {
     pub forks: Vec<Fork>,
     pub slots_per_epoch: u64,
     pub epochs_per_period: u64,
+    pub sync_committee_size: usize,
+}
+
+fn l1_head(d: &Value) -> Result<L1Head> {
+    Ok(L1Head {
+        attested: lc_header(&d["attested_header"])?,
+        finalized: lc_header(&d["finalized_header"])?,
+        finality_branch: roots(&d["finality_branch"])?,
+        sync_bits: hx::<Bytes>(&d["sync_aggregate"]["sync_committee_bits"])?,
+        sync_signature: hx(&d["sync_aggregate"]["sync_committee_signature"])?,
+        signature_slot: dec(&d["signature_slot"])?,
+    })
 }
 
 impl Beacon {
@@ -101,6 +113,7 @@ impl Beacon {
             forks,
             slots_per_epoch: dec(&spec["data"]["SLOTS_PER_EPOCH"])?,
             epochs_per_period: dec(&spec["data"]["EPOCHS_PER_SYNC_COMMITTEE_PERIOD"])?,
+            sync_committee_size: dec(&spec["data"]["SYNC_COMMITTEE_SIZE"])? as usize,
         })
     }
 
@@ -124,14 +137,20 @@ impl Beacon {
 
     pub fn finality_update(&self) -> Result<L1Head> {
         let v = self.get("/eth/v1/beacon/light_client/finality_update")?;
-        let d = &v["data"];
-        Ok(L1Head {
-            attested: lc_header(&d["attested_header"])?,
-            finalized: lc_header(&d["finalized_header"])?,
-            finality_branch: roots(&d["finality_branch"])?,
-            sync_bits: hx::<Bytes>(&d["sync_aggregate"]["sync_committee_bits"])?,
-            sync_signature: hx(&d["sync_aggregate"]["sync_committee_signature"])?,
-            signature_slot: dec(&d["signature_slot"])?,
+        l1_head(&v["data"])
+    }
+
+    /// The node's best `LightClientUpdate` for `period`: signed by that period's
+    /// committee, carrying the next period's committee.
+    pub fn committee_update(&self, period: u64) -> Result<CommitteeUpdate> {
+        let v = self.get(&format!("/eth/v1/beacon/light_client/updates?start_period={period}&count=1"))?;
+        let d = &v.as_array().and_then(|a| a.first()).ok_or_else(|| anyhow!("no update for period {period}"))?["data"];
+        let c = &d["next_sync_committee"];
+        Ok(CommitteeUpdate {
+            head: l1_head(d)?,
+            next_pubkeys: c["pubkeys"].as_array().ok_or_else(|| anyhow!("pubkeys"))?.iter().map(hx).collect::<Result<_>>()?,
+            next_aggregate_pubkey: hx(&c["aggregate_pubkey"])?,
+            next_committee_branch: roots(&d["next_sync_committee_branch"])?,
         })
     }
 }

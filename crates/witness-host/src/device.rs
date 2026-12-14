@@ -166,6 +166,16 @@ impl Device {
         }
     }
 
+    /// Move the device's L1 anchor to the next sync-committee period. The device checks
+    /// the update itself. In-process device only: the Xous frame protocol has no
+    /// rotation message yet.
+    pub fn rotate_l1(&mut self, u: &witness_core::lightclient::CommitteeUpdate) -> Result<Result<u64, witness_core::refusal::Refusal>> {
+        match self {
+            Device::Local(s) => Ok(s.rotate_l1(u)),
+            Device::Remote(_) => bail!("L1 committee rotation is not in the v1 frame protocol"),
+        }
+    }
+
     pub fn sign(&mut self, bundle: &ProofBundle, intent: &Intent, approve: bool) -> Result<SignOutcome> {
         match self {
             Device::Local(s) => Ok(s.handle(bundle, intent, &mut PrintUi { approve })),

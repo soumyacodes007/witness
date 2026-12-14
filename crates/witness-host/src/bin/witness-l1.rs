@@ -8,7 +8,12 @@
 //! exits non-zero on any FAIL.
 //!
 //! witness-l1 --el URL --cl URL --faucet-key-file FILE [--out contracts/out]
-//!            [--capture DIR] [--quick]
+//!            [--capture DIR] [--prefix l1-] [--spec osaka|prague] [--quick]
+//!
+//! When the chain moves into a new sync-committee period (every ~3 minutes on a
+//! minimal-preset devnet), the host fetches the `LightClientUpdate` for the device's
+//! period and the device rotates its anchor, checking the update itself. Forged
+//! updates are tried first and must be refused.
 //!
 //! Devnet only. The faucet key is generated at runtime and never committed.
 
@@ -19,7 +24,7 @@ use witness_core::analysis;
 use witness_core::bundle::{Intent, ProofBundle, SignedHead};
 use witness_core::device::{SignOutcome, verify_and_analyze};
 use witness_core::header::decode_header;
-use witness_core::lightclient::{self, L1Head};
+use witness_core::lightclient::{self, CommitteeUpdate, L1Head};
 use witness_core::policy::{EvmSpec, Allowlist, DeviceConfig};
 use witness_core::refusal::RefusalCode;
 use witness_host::beacon::{Beacon, header_rlp, l1_signed_head};
@@ -61,8 +66,16 @@ struct L1World {
     ch: Chain,
     beacon: Beacon,
     chain_id: u64,
-    cfg: DeviceConfig,
+    /// The host's mirror of the device config (its anchor rotates with the device's).
+    cfg: std::cell::RefCell<DeviceConfig>,
     capture: Option<std::path::PathBuf>,
+    prefix: String,
+    rotations: std::cell::Cell<u32>,
+}
+
+fn sig_period(c: &DeviceConfig, h: &SignedHead) -> u64 {
+    let a = c.l1.as_ref().expect("anchor");
+    h.l1.as_ref().map_or(0, |u| u.signature_slot / a.slots_per_epoch / a.epochs_per_period)
 }
 
 impl L1World {
@@ -85,16 +98,87 @@ impl L1World {
     fn bundle(&self, dev: &Device, intent: &Intent, head: SignedHead) -> Result<ProofBundle> {
         let (hdr, hash) = decode_header(&head.header_rlp).map_err(|e| anyhow!("{e}"))?;
         let rec = Recorder::new(&self.ch.rpc, hdr.number, hash);
-        let env = witness_core::exec::SimEnv::for_device(&hdr, &self.cfg);
-        let _ = analysis::analyze(&self.cfg, dev.address(), &env, intent, &rec);
+        let cfg = self.cfg.borrow();
+        let env = witness_core::exec::SimEnv::for_device(&hdr, &cfg);
+        let _ = analysis::analyze(&cfg, dev.address(), &env, intent, &rec);
         Ok(rec.bundle(head))
+    }
+
+    /// Bring the device's anchor to the sync-committee period that signed `head`, one
+    /// period at a time. The first rotation also tries forged updates and a head from
+    /// the next period before rotating; all must be refused.
+    fn catch_up(&self, dev: &mut Device, t: &mut Tally, head: &SignedHead) -> Result<()> {
+        loop {
+            let (dp, want) = {
+                let c = self.cfg.borrow();
+                (c.l1.as_ref().expect("anchor").period, sig_period(&c, head))
+            };
+            if want <= dp {
+                return Ok(());
+            }
+            println!("\n== ROTATION: the chain is in sync-committee period {want}, the device holds {dp} ==");
+            let u = self.beacon.committee_update(dp)?;
+            let first = self.rotations.get() == 0;
+            if first {
+                if let Some(dir) = &self.capture {
+                    let fx = serde_json::json!({ "label": format!("{}rotation", self.prefix), "cfg": *self.cfg.borrow(), "update": u });
+                    let p = dir.join(format!("{}rotation.json", self.prefix));
+                    std::fs::write(&p, serde_json::to_vec_pretty(&fx)?)?;
+                    println!("  host: saved fixture {}", p.display());
+                }
+                let probe = Intent::Account { nonce: 0, to: Address::ZERO, value: U256::ZERO, data: Bytes::new(), fees: self.ch.fees()? };
+                let b = self.bundle(dev, &probe, head.clone())?;
+                let o = dev.sign(&b, &probe, true)?;
+                t.check(
+                    refused_with(&o, RefusalCode::BadHeader, "needs the next committee"),
+                    &format!("before rotating: a head signed by the period-{want} committee is REFUSED"),
+                );
+                let try_bad = |t: &mut Tally, what: &str, f: &dyn Fn(&mut CommitteeUpdate), needle: &str, dev: &mut Device| -> Result<()> {
+                    let mut x = u.clone();
+                    f(&mut x);
+                    let r = dev.rotate_l1(&x)?;
+                    let why = r.as_ref().err().map(|e| e.detail.clone()).unwrap_or_else(|| "ROTATED".into());
+                    t.check(matches!(&r, Err(e) if e.detail.contains(needle)), &format!("forged rotation ({what}): REFUSED ({why})"));
+                    Ok(())
+                };
+                try_bad(t, "one next-committee key swapped", &|x| x.next_pubkeys.swap(0, 1), "not in the attested state", dev)?;
+                try_bad(t, "signature bit flipped", &|x| x.head.sync_signature.0[10] ^= 1, "does not verify", dev)?;
+                try_bad(t, "under 2/3 participation", &|x| {
+                    let n = x.head.sync_bits.len() * 8;
+                    let mut bits = vec![0u8; n / 8];
+                    for i in 0..(n * 300 / 512) {
+                        bits[i / 8] |= 1 << (i % 8);
+                    }
+                    x.head.sync_bits = bits.into();
+                }, "need 2/3", dev)?;
+            }
+            let r = dev.rotate_l1(&u)?;
+            match r {
+                Ok(p) => {
+                    let mut c = self.cfg.borrow_mut();
+                    let next = lightclient::rotate(c.l1.as_ref().unwrap(), &u).map_err(|e| anyhow!("host mirror: {e}"))?;
+                    c.l1 = Some(next);
+                    self.rotations.set(self.rotations.get() + 1);
+                    t.check(p == dp + 1, &format!(
+                        "device ROTATED to period {p}: next committee proven in a header finalized in period {dp}, signed by {}/{} of the old committee",
+                        u.head.sync_bits.iter().map(|b| b.count_ones()).sum::<u32>(),
+                        u.head.sync_bits.len() * 8
+                    ));
+                }
+                Err(e) => {
+                    t.check(false, &format!("rotation to period {} refused: {e}", dp + 1));
+                    bail!("cannot continue without the next committee");
+                }
+            }
+        }
     }
 
     fn capture(&self, label: &str, dev: &mut Device, intent: &Intent, bundle: &ProofBundle) -> Result<()> {
         if let Some(dir) = &self.capture {
             std::fs::create_dir_all(dir)?;
+            let label = format!("{}{label}", self.prefix);
             let fx = serde_json::json!({
-                "label": label, "cfg": self.cfg, "device": dev.address(), "tip": dev.tip()?,
+                "label": label, "cfg": *self.cfg.borrow(), "device": dev.address(), "tip": dev.tip()?,
                 "intent": intent, "bundle": bundle,
             });
             let p = dir.join(format!("{label}.json"));
@@ -145,6 +229,7 @@ fn main() -> Result<()> {
         net.forks.clone(),
         net.slots_per_epoch,
         net.epochs_per_period,
+        net.sync_committee_size,
     )
     .map_err(|e| anyhow!("{e}"))?;
     println!(
@@ -154,11 +239,12 @@ fn main() -> Result<()> {
         anchor.committee.len(),
         t0.elapsed().as_millis()
     );
-    t.check(anchor.committee.len() == 512, "bootstrap accepted: 512-key sync committee proven in the checkpoint state");
+    let csize = net.sync_committee_size;
+    t.check(anchor.committee.len() == csize, &format!("bootstrap accepted: {csize}-key sync committee proven in the checkpoint state"));
     let mut forged = boot.clone();
     forged.pubkeys[0] = forged.pubkeys[1];
     t.check(
-        lightclient::bootstrap(checkpoint, &forged, net.genesis_validators_root, net.forks.clone(), net.slots_per_epoch, net.epochs_per_period)
+        lightclient::bootstrap(checkpoint, &forged, net.genesis_validators_root, net.forks.clone(), net.slots_per_epoch, net.epochs_per_period, csize)
             .is_err(),
         "bootstrap with one swapped committee key REFUSED (not in the checkpoint state)",
     );
@@ -206,20 +292,29 @@ fn main() -> Result<()> {
     let r = ch.send_raw(&faucet.sign_1559(chain_id, fnonce, dv, U256::from(10u128.pow(19)), Bytes::new(), 21_000, &fees)?)?;
     fnonce += 1;
     println!("  device {dv} funded with 10 ETH in block {}", r.block);
-    let w = L1World { ch, beacon, chain_id, cfg, capture: std::env::args().position(|x| x == "--capture").and_then(|i| std::env::args().nth(i + 1)).map(Into::into) };
+    let w = L1World {
+        ch,
+        beacon,
+        chain_id,
+        cfg: cfg.into(),
+        capture: std::env::args().position(|x| x == "--capture").and_then(|i| std::env::args().nth(i + 1)).map(Into::into),
+        prefix: arg("--prefix", "l1-"),
+        rotations: Default::default(),
+    };
     let ch = &w.ch;
 
     println!("\n== waiting for that block to be FINALIZED (the device only accepts finalized L1 heads) ==");
     let t0 = Instant::now();
     let (head, n) = w.finalized_at_least(r.block)?;
     println!("  finalized execution block {n} after {} s", t0.elapsed().as_secs());
+    w.catch_up(&mut dev, &mut t, &head)?;
     let early_head = head.clone();
 
     println!("\n== device: delegate to WitnessAccount, on an L1-verified bundle ==");
     let intent = Intent::Delegate7702 { nonce: ch.nonce(dv)?, auth_chain_id: chain_id, delegate: wacct, fees: fees.clone() };
     let bundle = w.bundle(&dev, &intent, head.clone())?;
     let tv = Instant::now();
-    let v = verify_and_analyze(&w.cfg, dv, 0, &bundle, &intent);
+    let v = verify_and_analyze(&w.cfg.borrow(), dv, 0, &bundle, &intent);
     let host_ms = tv.elapsed().as_millis();
     t.check(v.is_ok(), &format!("L1 bundle verified (sync committee + finality + execution branches + MPT) in {host_ms} ms on the host"));
     w.capture("l1-delegation", &mut dev, &intent, &bundle)?;
@@ -259,11 +354,11 @@ fn main() -> Result<()> {
     attack(&mut t, "forged sync-committee signature (one bit flipped)", &|h| l1(h).sync_signature.0[10] ^= 1, "signature does not verify")?;
     attack(
         &mut t,
-        "only 300 of 512 members signed",
+        &format!("only {} of {csize} members signed", csize * 300 / 512),
         &|h| {
             let u = l1(h);
-            let mut bits = vec![0u8; 64];
-            for i in 0..300 {
+            let mut bits = vec![0u8; csize / 8];
+            for i in 0..(csize * 300 / 512) {
                 bits[i / 8] |= 1 << (i % 8);
             }
             u.sync_bits = bits.into();
@@ -285,11 +380,12 @@ fn main() -> Result<()> {
         let t0 = Instant::now();
         let (head2, n2) = w.finalized_at_least(delegated_block)?;
         println!("  finalized execution block {n2} after {} s", t0.elapsed().as_secs());
+        w.catch_up(&mut dev, &mut t, &head2)?;
         let fb = ch.rpc.balance(friend)?;
         let send = Intent::Account { nonce: ch.nonce(dv)?, to: friend, value: U256::from(10u128.pow(18)), data: Bytes::new(), fees: fees.clone() };
         let b = w.bundle(&dev, &send, head2)?;
         w.capture("l1-eth-send", &mut dev, &send, &b)?;
-        let fx = verify_and_analyze(&w.cfg, dv, 0, &b, &send).ok().map(|v| v.analysis.effects);
+        let fx = verify_and_analyze(&w.cfg.borrow(), dv, 0, &b, &send).ok().map(|v| v.analysis.effects);
         let o = dev.sign(&b, &send, true)?;
         if let SignOutcome::SignedTx { raw, .. } = &o {
             let r = ch.send_raw(raw)?;
@@ -305,9 +401,15 @@ fn main() -> Result<()> {
         let stale = Intent::Account { nonce: ch.nonce(dv)?, to: friend, value: U256::from(1u64), data: Bytes::new(), fees: fees.clone() };
         let b = w.bundle(&dev, &stale, early_head.clone())?;
         let o = dev.sign(&b, &stale, true)?;
-        t.check(matches!(&o, SignOutcome::Refused(r) if r.code == RefusalCode::StaleHeader), &format!("genuine but old L1 head REFUSED: StaleHeader (device tip = block {})", dev.tip()?));
+        if sig_period(&w.cfg.borrow(), &early_head) < w.cfg.borrow().l1.as_ref().unwrap().period {
+            // the device has rotated past the old head's committee: refused before the tip check
+            t.check(refused_with(&o, RefusalCode::BadHeader, "period"), "genuine but old L1 head REFUSED: signed by a past committee (device rotated)");
+        } else {
+            t.check(matches!(&o, SignOutcome::Refused(r) if r.code == RefusalCode::StaleHeader), &format!("genuine but old L1 head REFUSED: StaleHeader (device tip = block {})", dev.tip()?));
+        }
     }
     let _ = (tip, fnonce);
+    println!("  device rotated its sync committee {} time(s) during this run", w.rotations.get());
 
     println!("\n== RESULT: {} PASS, {} FAIL ==", t.pass, t.fail);
     if t.fail > 0 {
