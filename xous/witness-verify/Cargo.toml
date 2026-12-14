@@ -1,0 +1,15 @@
+[package]
+name = "witness-verify"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "Witness verify process: header, proofs, fail-closed revm simulation, policy, bounds. Holds no key."
+
+[dependencies]
+xous.workspace = true
+xous-names.workspace = true
+log-server.workspace = true
+log.workspace = true
+witness-core.workspace = true
+witness-proto.workspace = true
+witness-xous-api.workspace = true
