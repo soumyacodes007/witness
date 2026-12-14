@@ -1,0 +1,12 @@
+# Witness S2 devnet: a real consensus layer, so headers can be checked with the
+# sync committee (BLS) instead of a header-oracle key. Mainnet preset: the sync
+# committee has 512 members, as on mainnet. @FAUCET@ is generated at runtime.
+participants:
+  - el_type: geth
+    el_extra_params: ["--gcmode=archive", "--syncmode=full"]
+    cl_type: lodestar
+network_params:
+  preset: mainnet
+  seconds_per_slot: 3
+  prefunded_accounts: '{"@FAUCET@": {"balance": "1000ETH"}}'
+additional_services: []
