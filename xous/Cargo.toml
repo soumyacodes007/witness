@@ -1,0 +1,24 @@
+# Witness as Xous processes. A separate workspace from the host tools (../), so the
+# Xous crates never mix into the demo/host build.
+#
+# Hosted mode (x86_64 Linux processes under the real Xous kernel):
+#   bash ../scripts/demo-witness-xous.sh
+[workspace]
+resolver = "2"
+members = ["witness-xous-api", "witness-owc-emu", "witness-ui", "witness-signer", "witness-verify", "witness-usb"]
+
+[workspace.package]
+edition = "2024"
+license = "MIT OR Apache-2.0"
+
+[workspace.dependencies]
+xous = "0.9.71"
+xous-names = { package = "xous-api-names", version = "0.9.73" }
+log-server = { package = "xous-api-log", version = "0.1.71" }
+log = "0.4"
+witness-core = { path = "../crates/witness-core" }
+witness-proto = { path = "../crates/witness-proto" }
+witness-xous-api = { path = "witness-xous-api" }
+
+[profile.release]
+debug = false

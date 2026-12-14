@@ -1,0 +1,6 @@
+[package]
+name = "witness-xous-api"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "Names, opcodes and buffer sizes shared by the Witness Xous processes"
