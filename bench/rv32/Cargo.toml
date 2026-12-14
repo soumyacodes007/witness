@@ -1,0 +1,29 @@
+# Bare-metal RV32IMAC measurement of the Witness verify pipeline (PRD stretch S1).
+# Runs the real witness-core code on the captured fixtures under QEMU `virt` with
+# -icount, and reports retired instructions, peak heap and stack.
+#   bash ../../scripts/bench-rv32.sh
+[package]
+name = "witness-bench-rv32"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[workspace]
+
+[dependencies]
+witness-core = { path = "../../crates/witness-core", default-features = false }
+alloy-primitives = { version = "1", default-features = false }
+postcard = { version = "1", default-features = false, features = ["alloc"] }
+linked_list_allocator = { version = "0.10", default-features = false, features = ["const_mut_refs", "use_spin"] }
+k256 = { version = "0.13", default-features = false, features = ["ecdsa", "arithmetic"] }
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+debug = false
+panic = "abort"
+
+[profile.dev]
+panic = "abort"
