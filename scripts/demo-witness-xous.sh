@@ -62,6 +62,7 @@ power_on() {
   disown "$XOUS_PID"
   for _ in $(seq 200); do grep -q "usb-io up" "$LOG" && break; kill -0 "$XOUS_PID" 2>/dev/null || fail "Xous exited (see $LOG)"; sleep 0.1; done
   grep -q "usb-io up" "$LOG" || fail "Xous did not come up (see $LOG)"
+  for _ in $(seq 100); do grep -q "signer up" "$LOG" && break; sleep 0.1; done  # a real counter read over USB takes a moment
   grep -E "witness_[a-z_]+.*(up|counter)" "$LOG" | sed -E 's/ \((witness-[a-z-]+)\/src\/main.rs:[0-9]+\)$//; s/^/      [xous] /' || true
 }
 power_off() {
